@@ -46,7 +46,12 @@ python -m app.services.scoring
 python -m uvicorn app.main:app --reload --port 8001
 ```
 
-The API reads `CLEAN_DIR` and `MODEL_DIR` from the shared service config and requires a champion model plus `anomaly_scores.parquet` to be ready. `JWT_SECRET` must be set; protected routes accept HS256 bearer tokens with a role claim of `operator`.
+The API reads `CLEAN_DIR` and `MODEL_DIR` from the shared service config. In local Compose,
+`ANOMALY_MODEL_VERSION` selects a versioned artifact under `services/anomaly/models/`
+(default: `candidate-${IMAGE_TAG:-local}`), without changing `champion.txt`. The selected
+artifact and `anomaly_scores.parquet` must both be available for readiness. A candidate
+served this way remains marked `candidate_only`; this does not promote it. `JWT_SECRET`
+must be set; protected routes accept HS256 bearer tokens with a role claim of `operator`.
 
 Generate a short lived local operator token with:
 

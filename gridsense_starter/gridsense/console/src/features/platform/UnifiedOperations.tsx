@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import type { ApiError } from "../../api/client";
 import { useAnomalies } from "../anomalies/api";
 import { useFeederForecast, useForecastSummary } from "../forecast/api";
 import ForecastChart from "../forecast/ForecastChart";
@@ -16,6 +17,7 @@ export default function UnifiedOperations() {
   const timeline = useFeederForecast(focusFeeder, 24);
   const focusRatedKw = forecast.data?.items.find((item) => item.feeder_id === focusFeeder)?.rated_kw;
   const flagged = anomalies.data?.items.filter((item) => item.flagged).length ?? 0;
+  const anomalyError = anomalies.error as ApiError | null;
 
   return <main className="operations-overview">
     <section className="operations-heading">
@@ -44,7 +46,9 @@ export default function UnifiedOperations() {
         <span>Flagged inspection candidates</span>
         <strong>{anomalies.isPending ? "Loading…" : anomalies.isError ? "—" : flagged}</strong>
         <small>{anomalies.data ? `${anomalies.data.items.length} meters ranked · ${anomalies.data.model_version}` : "Top 40 inspection list"}</small>
-        {anomalies.isError && <small className="operations-error" role="alert">Anomaly service unavailable</small>}
+        {anomalies.isError && <small className="operations-error" role="alert">
+          {anomalyError?.message ?? "Anomaly service unavailable"}
+        </small>}
         <Link to="/anomalies">Open Anomaly Inbox <span aria-hidden="true">→</span></Link>
       </article>
     </section>

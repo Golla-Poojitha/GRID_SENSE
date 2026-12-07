@@ -57,7 +57,8 @@ async function request<T>(path: string, method: "GET" | "POST", body?: unknown,
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const envelope = isApiErrorEnvelope(payload) ? payload : null;
-    if ([502, 503, 504].includes(response.status) || (response.status === 500 && !envelope)) {
+    if ([502, 504].includes(response.status)
+      || ([500, 503].includes(response.status) && !envelope)) {
       throw {
         name: "ApiError",
         status: response.status,
@@ -66,12 +67,33 @@ async function request<T>(path: string, method: "GET" | "POST", body?: unknown,
         requestId: envelope?.request_id ?? responseId,
       } satisfies ApiError;
     }
+    let errorCode = envelope?.code ?? "http_error";
+    let errorMessage = (envelope?.message ?? response.statusText) || "Request failed";
+    let errorRequestId = envelope?.request_id ?? responseId;
+    if (path.startsWith("/api/v1/anomalies") && response.status === 503
+      && envelope?.code === "service_not_ready" && !errorMessage.startsWith("Missing dependency:")) {
+      try {
+        const readiness = await fetch("/anomaly-ready", {
+          headers: { Accept: "application/json", "X-Request-ID": id },
+        });
+        const statusPayload: unknown = await readiness.json();
+        if (isApiErrorEnvelope(statusPayload) && statusPayload.message.startsWith("Missing dependency:")) {
+          errorCode = "upstream_not_ready";
+          errorMessage = statusPayload.message;
+          errorRequestId = statusPayload.request_id || errorRequestId;
+        }
+      } catch {
+        // Keep the original service error if the readiness detail endpoint is unavailable.
+      }
+    }
     const error: ApiError = {
       name: "ApiError",
       status: response.status,
-      code: envelope?.code ?? "http_error",
-      message: (envelope?.message ?? response.statusText) || "Request failed",
-      requestId: envelope?.request_id ?? responseId,
+      code: errorCode === "service_not_ready" && errorMessage.startsWith("Missing dependency:")
+        ? "upstream_not_ready"
+        : errorCode,
+      message: errorMessage,
+      requestId: errorRequestId,
     };
     throw error;
   }

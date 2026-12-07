@@ -32,6 +32,31 @@
 .dev-login { position: relative; }
 .dev-login input { min-width: 110px; }
 .dev-login button:disabled { opacity: .65; cursor: wait; }
+.identity-admin { max-width: 1250px; margin: 0 auto; padding: 30px 28px 48px; color: #162532; }
+.identity-heading { margin-bottom: 22px; }
+.identity-heading h1 { margin: 5px 0 7px; font-size: 32px; }
+.identity-heading p { max-width: 760px; color: #60717d; }
+.identity-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.identity-panel { padding: 20px; border: 1px solid #dbe4e8; border-radius: 14px; background: #fff; }
+.identity-panel h2 { margin: 0 0 14px; font-size: 19px; }
+.identity-form { display: grid; gap: 13px; }
+.identity-form > label { display: grid; gap: 6px; color: #526775; font-size: 13px; font-weight: 650; }
+.identity-form input, .identity-form select { min-width: 0; width: 100%; border: 1px solid #d6dce6; border-radius: 8px; padding: 9px 11px; background: #fff; }
+.identity-form button { justify-self: start; border: 0; border-radius: 8px; padding: 10px 14px; color: white; background: #164fc4; font-weight: 700; cursor: pointer; }
+.identity-form button:disabled { opacity: .6; cursor: wait; }
+.identity-form fieldset { display: grid; gap: 8px; border: 1px solid #e4ebee; border-radius: 9px; padding: 10px 12px; }
+.identity-form legend { padding: 0 5px; color: #526775; font-size: 12px; font-weight: 700; }
+.identity-checkbox { display: flex; align-items: center; gap: 8px; color: #405765; font-size: 12px; }
+.identity-checkbox input { width: auto; }
+.identity-lists { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px; margin-top: 16px; }
+.identity-lists ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.identity-lists li { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; padding-bottom: 9px; border-bottom: 1px solid #edf1f3; }
+.identity-lists li span { color: #60717d; font-size: 12px; }
+.identity-lists li small { grid-column: 1 / -1; color: #60717d; overflow-wrap: anywhere; }
+.identity-message, .identity-error { padding: 10px 13px; border-radius: 8px; }
+.identity-message { color: #155c3b; background: #eaf7ef; }
+.identity-error { color: #8f2f25; background: #fff2ef; }
+@media (max-width: 760px) { .identity-admin { padding: 22px 14px 36px; } .identity-columns, .identity-lists { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .operations-overview { padding: 22px 14px 32px; }
   .operations-heading { align-items: flex-start; flex-direction: column; }

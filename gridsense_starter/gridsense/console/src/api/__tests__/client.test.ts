@@ -40,4 +40,16 @@ describe("API transport failures", () => {
       status: 500,
     });
   });
+
+  it("preserves the Anomaly champion readiness reason from a 503 envelope", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      code: "service_not_ready", message: "Missing dependency: champion model", request_id: "anomaly-ready",
+    }), { status: 503, headers: { "Content-Type": "application/json" } })));
+    await expect(apiGet("/api/v1/anomalies")).rejects.toMatchObject({
+      code: "upstream_not_ready",
+      message: "Missing dependency: champion model",
+      requestId: "anomaly-ready",
+      status: 503,
+    });
+  });
 });

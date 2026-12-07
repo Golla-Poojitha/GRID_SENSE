@@ -7,6 +7,7 @@ import json
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psycopg
@@ -22,20 +23,38 @@ from app.schemas import (
     ModelListResponse,
     PipelineRun,
     PipelineStatusResponse,
+    RegistrationRequest,
+    RoleCreateRequest,
+    RoleListResponse,
+    RoleResponse,
     TokenResponse,
+    UserCreateRequest,
+    UserListResponse,
     UserResponse,
 )
+from app.identity import bootstrap_identity, create_role, create_user, list_roles, list_users
 from app.security import (
+    ALLOWED_PERMISSIONS,
     TOKEN_TTL_SECONDS,
     authorize_path,
     current_user,
+    issue_downstream_token,
     issue_token,
     require_admin,
+    require_permission,
 )
 
 API_VERSION = "0.1.0-stub"
 MODEL_DIR = Path(os.getenv("MODEL_DIR", "/models"))
-app = FastAPI(title="GridSense Platform API", version=API_VERSION)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    bootstrap_identity()
+    yield
+
+
+app = FastAPI(title="GridSense Platform API", version=API_VERSION, lifespan=lifespan)
 logger = logging.getLogger("gridsense.platform")
 REQUESTS = Counter(
     "gridsense_http_requests_total", "HTTP requests served by GridSense Platform API",
@@ -123,8 +142,15 @@ def champion_version() -> str | None:
 
 @app.post("/api/v1/auth/login", response_model=TokenResponse)
 def login(body: LoginRequest):
-    token, _role = issue_token(body.username, body.password)
-    return TokenResponse(access_token=token, expires_in=TOKEN_TTL_SECONDS)
+    token, role, role_name = issue_token(body.username, body.password)
+    return TokenResponse(access_token=token, expires_in=TOKEN_TTL_SECONDS, role=role, role_name=role_name)
+
+
+@app.post("/api/v1/auth/register", response_model=TokenResponse, status_code=201)
+def register(body: RegistrationRequest):
+    create_user(body.username, body.password, "operator")
+    token, role, role_name = issue_token(body.username, body.password)
+    return TokenResponse(access_token=token, expires_in=TOKEN_TTL_SECONDS, role=role, role_name=role_name)
 
 
 @app.get("/api/v1/auth/me", response_model=UserResponse)
@@ -135,10 +161,34 @@ def me(user: dict[str, str] = Depends(current_user)):
 @app.get("/internal/authorize", status_code=204, include_in_schema=False)
 def gateway_authorize(
     original_uri: str = Header(alias="X-Original-URI"),
-    user: dict[str, str] = Depends(current_user),
+    original_method: str = Header(default="GET", alias="X-Original-Method"),
+    user: dict[str, object] = Depends(current_user),
 ):
-    authorize_path(original_uri, user)
-    return Response(status_code=204)
+    service_role = authorize_path(original_uri, user, original_method)
+    headers = {}
+    if service_role:
+        headers["X-GridSense-Service-Token"] = issue_downstream_token(user, service_role)
+    return Response(status_code=204, headers=headers)
+
+
+@app.get("/api/v1/platform/roles", response_model=RoleListResponse)
+def get_roles(_admin: dict[str, object] = Depends(require_permission("roles:manage"))):
+    return RoleListResponse(roles=list_roles(), available_permissions=sorted(ALLOWED_PERMISSIONS))
+
+
+@app.post("/api/v1/platform/roles", response_model=RoleResponse, status_code=201)
+def post_role(body: RoleCreateRequest, _admin: dict[str, object] = Depends(require_permission("roles:manage"))):
+    return create_role(body.name, body.base_role, body.permissions)
+
+
+@app.get("/api/v1/platform/users", response_model=UserListResponse)
+def get_users(_admin: dict[str, object] = Depends(require_permission("users:manage"))):
+    return UserListResponse(users=list_users())
+
+
+@app.post("/api/v1/platform/users", response_model=UserResponse, status_code=201)
+def post_user(body: UserCreateRequest, _admin: dict[str, object] = Depends(require_permission("users:manage"))):
+    return create_user(body.username, body.password, body.role_name)
 
 
 @app.get("/api/v1/platform/pipeline-status", response_model=PipelineStatusResponse)

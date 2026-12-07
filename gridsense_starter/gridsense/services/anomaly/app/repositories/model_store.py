@@ -36,7 +36,16 @@ def champion_version() -> str:
 
 def load_champion():
     """Load the champion model and its info, e.g. once when the API starts."""
-    folder = config.MODEL_DIR / champion_version()
+    return load_version(champion_version())
+
+
+def load_version(version: str):
+    """Load one explicitly selected model bundle without changing champion.txt."""
+    if not version or version in {".", ".."} or "/" in version or "\\" in version:
+        raise ValueError("Invalid model version")
+    folder = config.MODEL_DIR / version
     model = joblib.load(folder / "supervised.joblib")
     info = json.loads((folder / "model_info.json").read_text())
+    if info.get("model_version", info.get("version")) != version:
+        raise ValueError(f"Model metadata does not match selected version: {version}")
     return model, info

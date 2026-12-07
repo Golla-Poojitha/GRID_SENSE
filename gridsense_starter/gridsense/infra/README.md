@@ -29,7 +29,7 @@ docker compose --env-file ../.env -f compose.yaml --profile jobs run --rm --no-d
 
 Run the medallion and quality report jobs on demand with `--profile jobs`; the
 Prefect deployment has no active schedule for static sample data. The gateway
-is available at port 8080, console 5173, MLflow 5000, Prefect 4200, Prometheus
+is available at gateway port 8080, console 5173, Platform Swagger at 8001, MLflow 5000, Prefect 4200, Prometheus
 9090, and Grafana 3000. See [`../docs/runbooks/local-operations.md`](../docs/runbooks/local-operations.md)
 for health checks, alerts, and rollback guidance.
 
@@ -54,3 +54,5 @@ docker compose --env-file ../.env -f compose.yaml --profile apps --profile obser
 Silver produces a **candidate** model and score file. The anomaly API requires a reviewed champion model before it can become ready. If no local champion exists, the anomaly API returns 503 while other services remain available. No model binaries are committed. After a model owner supplies a reviewed gate report, pass it through `anomaly-model-gate` or `forecast-model-gate`; these services require an approval identity and preserve one rollback pointer. Do not use classification accuracy to gate anomaly ranking; use the anomaly squad's documented ranking metrics.
 
 The anomaly API currently does not expose Prometheus metrics; its squad should add `/metrics` before it is scraped. The production Azure storage connection string belongs in an uncommitted `.env` locally or a secret store in deployment. Do not commit credentials or use the Azurite development key in cloud environments. Container image tags must identify a commit or release; never use `latest`.
+
+Platform identities are bootstrapped from Argon2id `PLATFORM_USERS_JSON` entries on first start, then stored persistently in PostgreSQL by migration `004_identity.sql`. Signup creates an operator account; admins can add role names, bounded by a built-in base role's permission set, and assign accounts to those roles. Swagger is bound to loopback only at `http://localhost:8001/docs`. Gateway authorization checks role permissions and mints short-lived operator-compatible service JWTs for Forecast and Anomaly upstream APIs.

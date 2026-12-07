@@ -8,11 +8,14 @@ def health(): return {"status":"ok"}
 
 @router.get("/ready", response_model=Health)
 def ready(request: Request):
-    missing=[]
-    if getattr(request.app.state,"scores",None) is None: missing.append("anomaly_scores")
-    if getattr(request.app.state,"model",None) is None: missing.append("champion model")
-    if missing: raise HTTPException(503, "Missing dependency: " + ", ".join(missing))
-    return {"status":"ready"}
+    missing = []
+    if getattr(request.app.state, "scores", None) is None:
+        missing.append("anomaly_scores")
+    if getattr(request.app.state, "model", None) is None:
+        missing.append("configured model artifact")
+    if missing:
+        raise HTTPException(503, "Missing dependency: " + ", ".join(missing))
+    return {"status": "ready"}
 
 @router.get("/model-info", response_model=ModelInfo)
 def model_info(request: Request):

@@ -1,20 +1,27 @@
-"""Environment-backed demo login and role-based JWT authorization."""
+"""JWT identity, permission checks, and gateway authorization."""
 
 from __future__ import annotations
 
 import json
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Callable
+from typing import Any, Callable
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 ROLES = {"operator", "engineer", "planner", "admin"}
+BASE_ROLE_PERMISSIONS: dict[str, set[str]] = {
+    "admin": {"platform:admin", "users:manage", "roles:manage", "forecast:read", "anomaly:read", "anomaly:feedback"},
+    "operator": {"forecast:read", "anomaly:read", "anomaly:feedback"},
+    "planner": {"forecast:read"},
+    "engineer": set(),
+}
+ALLOWED_PERMISSIONS = set().union(*BASE_ROLE_PERMISSIONS.values())
 TOKEN_TTL_SECONDS = 3600
+DOWNSTREAM_TTL_SECONDS = 300
 bearer = HTTPBearer(auto_error=False)
 password_hasher = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=2)
 
@@ -41,29 +48,48 @@ def configured_users() -> dict[str, dict[str, str]]:
     return users
 
 
-def issue_token(username: str, password: str) -> tuple[str, str]:
-    users = configured_users()
-    entry = users.get(username)
-    valid_password = False
-    if entry is not None:
+def issue_token(username: str, password: str, account_lookup=None) -> tuple[str, str, str]:
+    """Verify a persistent account and issue a JWT carrying its role permissions."""
+    if account_lookup is None:
+        from app.identity import login_record, verify_password
+        account = login_record(username)
+        verified = bool(account and verify_password(account[0], password))
+    else:
+        account = account_lookup(username)
         try:
-            valid_password = password_hasher.verify(entry["password_hash"], password)
-        except (VerifyMismatchError, VerificationError, InvalidHashError):
-            valid_password = False
-    if not valid_password:
+            verified = bool(account and password_hasher.verify(account[0], password))
+        except Exception:
+            verified = False
+    if not verified or account is None:
         raise _http_error(401, "invalid_credentials", "Username or password is incorrect")
+    _password_hash, role_name, base_role, permissions = account
     secret = os.getenv("JWT_SECRET", "")
     if len(secret) < 32:
         raise _http_error(503, "auth_not_configured", "JWT signing secret is not configured")
-    role = entry["role"]
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=TOKEN_TTL_SECONDS)
-    token = jwt.encode({"sub": username, "role": role, "exp": expires_at}, secret, algorithm="HS256")
-    return token, role
+    claims = {
+        "sub": username,
+        "role": base_role,
+        "role_name": role_name,
+        "permissions": sorted(permissions),
+        "exp": expires_at,
+    }
+    return jwt.encode(claims, secret, algorithm="HS256"), base_role, role_name
+
+
+def issue_downstream_token(user: dict[str, Any], service_role: str) -> str:
+    """Mint a short-lived service-compatible token after gateway permission checks."""
+    secret = os.getenv("JWT_SECRET", "")
+    if len(secret) < 32:
+        raise _http_error(503, "auth_not_configured", "JWT signing secret is not configured")
+    expires_at = datetime.now(timezone.utc) + timedelta(seconds=DOWNSTREAM_TTL_SECONDS)
+    claims = {"sub": user["username"], "role": service_role, "exp": expires_at, "gateway": True}
+    return jwt.encode(claims, secret, algorithm="HS256")
 
 
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
-) -> dict[str, str]:
+) -> dict[str, Any]:
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise _http_error(401, "unauthorized", "A Bearer token is required")
     secret = os.getenv("JWT_SECRET", "")
@@ -74,36 +100,54 @@ def current_user(
     except jwt.PyJWTError as exc:
         raise _http_error(401, "unauthorized", "Bearer token is invalid or expired") from exc
     username, role = claims.get("sub"), claims.get("role")
-    if not isinstance(username, str) or role not in ROLES:
+    role_name = claims.get("role_name", role)
+    permissions = claims.get("permissions", sorted(BASE_ROLE_PERMISSIONS.get(role, set())))
+    if (not isinstance(username, str) or role not in ROLES or not isinstance(role_name, str)
+            or not isinstance(permissions, list) or any(p not in ALLOWED_PERMISSIONS for p in permissions)):
         raise _http_error(401, "unauthorized", "Bearer token has invalid claims")
-    return {"username": username, "role": role}
+    return {"username": username, "role": role, "role_name": role_name, "permissions": permissions}
+
+
+def require_permission(*required: str) -> Callable:
+    def dependency(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+        if not set(required).issubset(set(user["permissions"])):
+            raise _http_error(403, "forbidden", "Your role cannot access this resource")
+        return user
+    return dependency
 
 
 def require_role(*allowed: str) -> Callable:
-    def dependency(user: dict[str, str] = Depends(current_user)) -> dict[str, str]:
+    def dependency(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
         if user["role"] not in allowed:
             raise _http_error(403, "forbidden", "Your role cannot access this resource")
         return user
     return dependency
 
 
-require_admin = require_role("admin")
+require_admin = require_permission("platform:admin")
 
 
-def authorize_path(path: str, user: dict[str, str]) -> None:
-    """Apply the same service roles at the local gateway as at each API."""
+def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str | None:
+    """Check caller permissions and return the downstream-compatible service role."""
     route = path.split("?", 1)[0]
-    if route == "/api/v1/auth/login":
-        return
-    if route == "/api/v1/auth/me":
-        return
-    if route.startswith("/api/v1/platform/"):
-        allowed = {"admin"}
+    service_role = None
+    if route in {"/api/v1/auth/login", "/api/v1/auth/register", "/api/v1/auth/me"}:
+        return None
+    if route.startswith("/api/v1/platform/roles"):
+        required = "roles:manage"
+    elif route.startswith("/api/v1/platform/users"):
+        required = "users:manage"
+    elif route.startswith("/api/v1/platform/"):
+        required = "platform:admin"
     elif route.startswith("/api/v1/forecast/"):
-        allowed = {"operator", "planner"}
+        required = "forecast:read"
+        service_role = "operator"
     elif route.startswith("/api/v1/anomalies"):
-        allowed = {"operator"}
+        required = "anomaly:feedback" if method.upper() == "POST" and route.endswith("/feedback") else "anomaly:read"
+        service_role = "operator"
     else:
         raise _http_error(403, "forbidden", "This API route is not available through the gateway")
-    if user["role"] not in allowed:
+    permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
+    if required not in permissions:
         raise _http_error(403, "forbidden", "Your role cannot access this resource")
+    return service_role

@@ -40,6 +40,36 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Login'
+  /api/v1/auth/register:
+    post:
+      summary: Register a self-service operator account
+      description: Public signup always assigns the least-privileged operator role.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+      responses:
+        '201':
+          description: Account created and signed in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '409':
+          description: Username already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid username or password
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/auth/me:
     get:
       summary: Current user and role
@@ -156,6 +186,132 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/platform/roles:
+    get:
+      summary: List built-in and administrator-created roles
+      description: 'Roles: roles:manage'
+      responses:
+        '200':
+          description: Roles and available permission scopes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleList'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role cannot manage roles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Create a permission-limited role
+      description: 'Roles: roles:manage; permissions cannot exceed the selected base role'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreate'
+      responses:
+        '201':
+          description: Role created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Role'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role cannot manage roles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Role name already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid role or permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/platform/users:
+    get:
+      summary: List active and inactive user accounts
+      description: 'Roles: users:manage'
+      responses:
+        '200':
+          description: User accounts without password hashes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role cannot manage users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      summary: Create a user assigned to an existing role
+      description: 'Roles: users:manage; passwords are stored as Argon2id hashes'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role cannot manage users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Username already exists
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: Invalid account details or unknown role
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /health:
     get:
       summary: Liveness
@@ -191,6 +347,10 @@ components:
         token_type: *id001
         expires_in: &id002
           type: integer
+        role:
+          type: string
+        role_name:
+          type: string
     User:
       type: object
       properties:
@@ -202,6 +362,88 @@ components:
           - engineer
           - planner
           - admin
+        role_name:
+          type: string
+        permissions:
+          type: array
+          items:
+            type: string
+    Registration:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 64
+        password:
+          type: string
+          minLength: 12
+          maxLength: 256
+    UserCreate:
+      allOf:
+        - $ref: '#/components/schemas/Registration'
+        - type: object
+          required: [role_name]
+          properties:
+            role_name:
+              type: string
+    UserList:
+      type: object
+      properties:
+        users:
+          type: array
+          items:
+            type: object
+            properties:
+              username: *id001
+              role_name: *id001
+              role: *id001
+              is_active:
+                type: boolean
+              created_at:
+                type: string
+                format: date-time
+    RoleCreate:
+      type: object
+      required: [name, base_role, permissions]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 32
+        base_role:
+          type: string
+          enum: [admin, operator, planner, engineer]
+        permissions:
+          type: array
+          items:
+            type: string
+    Role:
+      type: object
+      properties:
+        name: *id001
+        base_role: *id001
+        permissions:
+          type: array
+          items:
+            type: string
+        is_builtin:
+          type: boolean
+        created_at:
+          type: string
+          nullable: true
+    RoleList:
+      type: object
+      properties:
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+        available_permissions:
+          type: array
+          items:
+            type: string
     PipelineStatus:
       type: object
       properties:

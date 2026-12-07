@@ -34,9 +34,15 @@ dataset.
 - Gateway 401/403: check the login token and assigned role. Gateway 502/503:
   check upstream readiness and preserve the `X-Request-ID` when correlating
   service logs.
+- Swagger UI: `http://localhost:8001/docs`; the Platform API is loopback-bound.
+  Public signup always assigns `operator`; admins can manage users and bounded
+  custom roles at `/admin/users` or `/api/v1/platform/{roles,users}`.
 - Anomaly behavior is degraded when the anomaly API is not ready. Use its
   `/ready` and `/model-info` endpoints and its owner runbook; do not infer a
   model result from an empty response.
+- If Anomaly reports `Missing dependency: champion model`, Silver has produced
+  only a candidate. Obtain an owner-reviewed ranking-metric gate and approval
+  before promotion; never point the service at a candidate as a fallback.
 
 ## Model changes
 

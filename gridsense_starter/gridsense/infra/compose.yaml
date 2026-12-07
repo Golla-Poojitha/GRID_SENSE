@@ -33,8 +33,9 @@ services:
       MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?Set MLFLOW_DB_PASSWORD in .env}
     volumes:
       - ./postgres/003_roles.sql:/migrations/003_roles.sql:ro
+      - ./postgres/004_identity.sql:/migrations/004_identity.sql:ro
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["psql \"$${DATABASE_URL}\" -v ON_ERROR_STOP=1 -f /migrations/003_roles.sql"]
+    command: ["psql \"$${DATABASE_URL}\" -v ON_ERROR_STOP=1 -f /migrations/003_roles.sql && psql \"$${DATABASE_URL}\" -v ON_ERROR_STOP=1 -f /migrations/004_identity.sql"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -285,6 +286,7 @@ services:
       DATA_RAW: /app/data/raw
       CLEAN_DIR: /app/clean
       MODEL_DIR: /models
+      ANOMALY_MODEL_VERSION: ${ANOMALY_MODEL_VERSION:-candidate-${IMAGE_TAG:-local}}
     volumes:
       - ../data/raw:/app/data/raw:ro
       - clean-data:/app/clean:ro
@@ -322,6 +324,8 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow:5000
     volumes:
       - ../services/anomaly/models:/models:ro
+    ports:
+      - "127.0.0.1:8001:8000"
     depends_on:
       db-migrate:
         condition: service_completed_successfully

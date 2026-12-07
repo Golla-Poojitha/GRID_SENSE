@@ -23,6 +23,7 @@ DATA_RAW = Path(os.getenv("DATA_RAW", REPO_DIR / "data" / "raw"))          # rea
 READINGS_DIR = DATA_RAW / "meter_readings"
 CLEAN_DIR = Path(os.getenv("CLEAN_DIR", REPO_DIR / "clean"))              # cleaned tables (Parquet)
 MODEL_DIR = Path(os.getenv("MODEL_DIR", REPO_DIR / "services" / "anomaly" / "models"))
+ANOMALY_MODEL_VERSION = os.getenv("ANOMALY_MODEL_VERSION", "").strip()
 
 # ---------------------------------------------------------------- time
 LOCAL_TZ = "Asia/Kolkata"   # times without a zone in the raw files are IST

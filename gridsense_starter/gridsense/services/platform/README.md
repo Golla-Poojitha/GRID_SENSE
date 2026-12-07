@@ -21,7 +21,7 @@ The Anomaly Intelligence squad owns `services/anomaly/` and `services/platform/p
 - Own authentication, gateway, Compose, migrations, CI/CD, monitoring and the platform console panel.
 - Use decision records for platform choices and model lifecycle gates.
 
-The current FastAPI stub implements the Platform contract with HS256 JWT login. Store login accounts as a JSON object in the ignored `.env` variable `PLATFORM_USERS_JSON`, for example `{"admin":{"password":"<local-password>","role":"admin"},"operator":{"password":"<local-password>","role":"operator"}}`. Use a unique local `JWT_SECRET` of at least 32 characters. `/api/v1/platform/pipeline-status`, `/drift` and `/models` require `admin`; `/api/v1/auth/me` accepts any configured role. Health and readiness endpoints are public. The drift response is empty until an approved detector is integrated.
+The Platform FastAPI service implements HS256 JWT login and publishes Swagger UI at `http://localhost:8001/docs` in the local Compose stack. Seed accounts are supplied as Argon2id `{ "password_hash": "...", "role": "..." }` entries through the ignored `.env` variable `PLATFORM_USERS_JSON`; they are copied to PostgreSQL once and are not overwritten on later starts. Use a unique local `JWT_SECRET` of at least 32 characters. Public signup creates an operator account. Admin-only `GET/POST /api/v1/platform/users` and `/api/v1/platform/roles` manage persistent accounts and permission-limited custom role names. The built-in admin scope retains access to `/api/v1/platform/pipeline-status`, `/drift` and `/models`; `/api/v1/auth/me` accepts any valid token. Health and readiness endpoints are public. The drift response is empty until an approved detector is integrated.
 
 ## Dataset upload and deduplication
 

@@ -1,11 +1,18 @@
-import { createContext, useContext, useMemo, useState, type FormEvent } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { apiPost, setApiToken, type ApiError } from "../api/client";
+import { apiGet, apiPost, setApiToken, type ApiError } from "../api/client";
 import AnomalyInbox from "../features/anomalies/AnomalyInbox";
 import ForecastExplorer from "../features/forecast/ForecastExplorer";
 import UnifiedOperations from "../features/platform/UnifiedOperations";
+import UserRoleAdmin from "../features/platform/UserRoleAdmin";
 
-type TokenSession = { token: string | null; setToken: (token: string | null) => void };
+const TOKEN_KEY = "gridsense.access_token";
+type User = { username: string; role: string; role_name: string; permissions: string[] };
+type TokenSession = {
+  token: string | null;
+  user: User | null;
+  setToken: (token: string | null) => void;
+};
 type LoginResponse = { access_token: string; expires_in: number; token_type: string };
 const TokenContext = createContext<TokenSession | null>(null);
 
@@ -13,53 +20,93 @@ function LoginControls() {
   const session = useContext(TokenContext);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [signup, setSignup] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   if (!session) throw new Error("LoginControls must be inside TokenContext");
   const setSessionToken = session.setToken;
-  const hasActiveToken = Boolean(session.token);
 
-  async function login(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+    if (signup && password !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
     setBusy(true);
     try {
-      const response = await apiPost<LoginResponse>("/api/v1/auth/login", { username, password });
+      const response = await apiPost<LoginResponse>(
+        signup ? "/api/v1/auth/register" : "/api/v1/auth/login",
+        { username, password },
+      );
       setSessionToken(response.access_token);
       setPassword("");
+      setConfirmPassword("");
     } catch (cause) {
       const apiError = cause as ApiError;
-      setError(apiError.message || "Login failed");
+      setError(apiError.message || (signup ? "Could not create account" : "Login failed"));
     } finally {
       setBusy(false);
     }
   }
 
-  if (hasActiveToken) {
+  if (session.token) {
+    if (!session.user) return <div className="dev-login" role="status">Restoring session…</div>;
     return <div className="dev-login">
-      <span className="token-state">Session token active in memory</span>
-      <button type="button" className="quiet-button" onClick={() => setSessionToken(null)}>Sign out</button>
+      <span className="token-state">{session.user.username} · {session.user.role_name}</span>
+      <button type="button" className="quiet-button" onClick={() => session.setToken(null)}>Sign out</button>
     </div>;
   }
 
-  return <form className="dev-login" onSubmit={(event) => void login(event)} aria-label="Sign in">
-    <label className="sr-only" htmlFor="login-username">Username</label>
-    <input id="login-username" autoComplete="username" placeholder="Username" value={username}
-      onChange={(event) => setUsername(event.target.value)} required />
-    <label className="sr-only" htmlFor="login-password">Password</label>
-    <input id="login-password" type="password" autoComplete="current-password" placeholder="Password"
-      value={password} onChange={(event) => setPassword(event.target.value)} required />
-    <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+  return <form className="dev-login" onSubmit={(event) => void submit(event)} aria-label={signup ? "Create account" : "Sign in"}>
+    <input aria-label="Username" autoComplete="username" placeholder="Username" value={username}
+      onChange={(event) => setUsername(event.target.value)} minLength={3} required />
+    <input aria-label="Password" type="password" autoComplete={signup ? "new-password" : "current-password"}
+      placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)}
+      minLength={signup ? 12 : 1} required />
+    {signup && <input aria-label="Confirm password" type="password" autoComplete="new-password"
+      placeholder="Confirm password" value={confirmPassword}
+      onChange={(event) => setConfirmPassword(event.target.value)} minLength={12} required />}
+    <button type="submit" disabled={busy}>{busy ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
+    <button type="button" className="quiet-button" onClick={() => { setSignup(!signup); setError(""); }}>
+      {signup ? "Back to sign in" : "New user? Sign up"}
+    </button>
     {error && <span className="login-error" role="alert">{error}</span>}
   </form>;
 }
 
 export default function App() {
-  const [token, setTokenState] = useState<string | null>(null);
-  const session = useMemo<TokenSession>(() => ({
-    token,
-    setToken: (nextToken) => { setApiToken(nextToken); setTokenState(nextToken); },
-  }), [token]);
+  const [token, setTokenState] = useState<string | null>(() => {
+    const saved = window.sessionStorage.getItem(TOKEN_KEY);
+    setApiToken(saved);
+    return saved;
+  });
+  const [user, setUser] = useState<User | null>(null);
+  const canManageUsers = user?.permissions.includes("users:manage") && user.permissions.includes("roles:manage");
+
+  function setToken(nextToken: string | null) {
+    if (nextToken) window.sessionStorage.setItem(TOKEN_KEY, nextToken);
+    else window.sessionStorage.removeItem(TOKEN_KEY);
+    setApiToken(nextToken);
+    setUser(null);
+    setTokenState(nextToken);
+  }
+
+  useEffect(() => {
+    if (!token) {
+      setUser(null);
+      return;
+    }
+    let cancelled = false;
+    setApiToken(token);
+    apiGet<User>("/api/v1/auth/me")
+      .then((current) => { if (!cancelled) setUser(current); })
+      .catch(() => { if (!cancelled) setToken(null); });
+    return () => { cancelled = true; };
+  }, [token]);
+
+  const session = useMemo<TokenSession>(() => ({ token, user, setToken }), [token, user]);
 
   return <TokenContext.Provider value={session}>
     <div className="shell">
@@ -69,6 +116,7 @@ export default function App() {
           <NavLink to="/overview">Overview</NavLink>
           <NavLink to="/forecast">Forecast</NavLink>
           <NavLink to="/anomalies">Anomalies</NavLink>
+          {canManageUsers && <NavLink to="/admin/users">Users &amp; roles</NavLink>}
         </nav>
         <LoginControls />
       </header>
@@ -76,6 +124,7 @@ export default function App() {
         <Route path="/overview" element={<UnifiedOperations />} />
         <Route path="/forecast" element={<ForecastExplorer />} />
         <Route path="/anomalies" element={<AnomalyInbox />} />
+        <Route path="/admin/users" element={canManageUsers ? <UserRoleAdmin /> : <Navigate to="/overview" replace />} />
         <Route path="*" element={<Navigate to="/overview" replace />} />
       </Routes>
     </div>

@@ -81,6 +81,10 @@ docker compose --env-file .env -f infra/compose.yaml --profile jobs up --build -
 
 The Nginx gateway routes Forecast and Anomaly API requests and enforces role checks. `/api/v1/auth/me` accepts any configured role; Platform pipeline-status, drift, and models routes require `admin`. Drift remains empty until a validated detector is integrated. A Silver-trained model is a candidate only; promotion requires the explicit reviewed model gate and approval identity.
 
+The local Platform Swagger UI is available at [http://localhost:8001/docs](http://localhost:8001/docs); the Platform OpenAPI document is at `http://localhost:8001/openapi.json`. The web console remains at `http://localhost:5173`. Additive auth endpoints include `POST /api/v1/auth/register` (public signup always gets the operator base role), plus admin-only `GET/POST /api/v1/platform/users` and `/api/v1/platform/roles`. The initial users in `PLATFORM_USERS_JSON` are seeded once into PostgreSQL; new users and roles persist in PostgreSQL. Admin-created roles inherit a built-in base role and can only remove, not add, its permissions. JWT sessions persist across page refreshes in the current browser tab and expire after one hour.
+
+The Platform contract change for signup, user management, and role management is additive. Flag the Console and API consumers for contract review before merge.
+
 Register the inactive Prefect deployment on demand:
 
 ```powershell

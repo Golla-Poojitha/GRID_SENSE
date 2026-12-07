@@ -13,8 +13,12 @@ def create_app():
     async def lifespan(app):
         app.state.model = app.state.model_info = app.state.scores = app.state.features = None
         try:
-            from app.repositories.model_store import load_champion
-            app.state.model, app.state.model_info = load_champion()
+            from app.core import config
+            from app.repositories.model_store import load_champion, load_version
+            if config.ANOMALY_MODEL_VERSION:
+                app.state.model, app.state.model_info = load_version(config.ANOMALY_MODEL_VERSION)
+            else:
+                app.state.model, app.state.model_info = load_champion()
         except Exception:
             app.state.model = None
         try:

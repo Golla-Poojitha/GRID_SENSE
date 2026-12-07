@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+from urllib.parse import quote
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 import jwt
+import psycopg
 import pytest
 from dotenv import dotenv_values
 
@@ -24,11 +27,15 @@ def token_for(role: str) -> str:
     return jwt.encode({"sub": f"integration-{role}", "role": role, "exp": 4_102_444_800}, JWT_SECRET, algorithm="HS256")
 
 
-def request(path: str, token: str | None = None) -> tuple[int, dict[str, str], object]:
+def request(path: str, token: str | None = None, method: str = "GET", body: object | None = None) -> tuple[int, dict[str, str], object]:
     headers = {"Accept": "application/json", "X-Request-ID": "integration-request-01"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = Request(f"{BASE_URL}{path}", headers=headers)
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8")
+    req = Request(f"{BASE_URL}{path}", headers=headers, data=data, method=method)
     try:
         response = urlopen(req, timeout=10)
         status = response.status
@@ -96,3 +103,71 @@ def test_forecast_and_anomaly_routes() -> None:
         assert isinstance(anomalies["items"], list)
     else:
         assert set(anomalies) >= {"code", "message", "request_id"}
+
+    administrator = token_for("admin")
+    status, _, forecast = request("/api/v1/forecast/F01?horizon=24", administrator)
+    assert status == 200 and isinstance(forecast, dict) and len(forecast["points"]) == 24
+    status, _, anomalies = request("/api/v1/anomalies?top_k=5", administrator)
+    assert status in {200, 503} and isinstance(anomalies, dict)
+    if status == 503:
+        status, _, readiness = request("/anomaly-ready")
+        assert status == 503 and isinstance(readiness, dict)
+        assert "Missing dependency: champion model" in readiness["message"]
+
+
+def test_signup_admin_user_and_custom_role_flows() -> None:
+    suffix = uuid4().hex[:8]
+    username = f"integration.{suffix}"
+    role_name = f"testrole_{suffix}"
+    signed_up = f"signup.{suffix}"
+    db_password = LOCAL_ENV.get("DB_PASSWORD") or ""
+    assert db_password, "DB_PASSWORD must be configured for integration test cleanup"
+    database_url = f"postgresql://gridsense:{quote(db_password, safe='')}@127.0.0.1:5432/gridsense"
+    created_role = False
+    try:
+        status, _, role = request(
+            "/api/v1/platform/roles",
+            token_for("admin"),
+            method="POST",
+            body={"name": role_name, "base_role": "planner", "permissions": ["forecast:read"]},
+        )
+        assert status == 201 and isinstance(role, dict) and role["name"] == role_name
+        created_role = True
+
+        status, _, account = request(
+            "/api/v1/platform/users",
+            token_for("admin"),
+            method="POST",
+            body={"username": username, "password": "integration-password-123", "role_name": role_name},
+        )
+        assert status == 201 and isinstance(account, dict) and account["role_name"] == role_name
+
+        status, _, login = request(
+            "/api/v1/auth/login", method="POST",
+            body={"username": username, "password": "integration-password-123"},
+        )
+        assert status == 200 and isinstance(login, dict)
+        custom_token = login["access_token"]
+        status, _, current = request("/api/v1/auth/me", custom_token)
+        assert status == 200 and isinstance(current, dict)
+        assert current["role"] == "planner" and current["role_name"] == role_name
+        assert current["permissions"] == ["forecast:read"]
+
+        status, _, signup = request(
+            "/api/v1/auth/register", method="POST",
+            body={"username": signed_up, "password": "signup-password-123"},
+        )
+        assert status == 201 and isinstance(signup, dict) and signup["role"] == "operator"
+        status, _, denied = request("/api/v1/platform/users", signup["access_token"])
+        assert status == 403 and isinstance(denied, dict) and denied["code"] == "forbidden"
+    finally:
+        with psycopg.connect(database_url) as connection:
+            connection.execute("DELETE FROM platform.users WHERE username IN (%s, %s)", (username, signed_up))
+            if created_role:
+                connection.execute("DELETE FROM platform.roles WHERE name = %s", (role_name,))
+
+
+def test_platform_swagger_is_available_on_loopback_port() -> None:
+    with urlopen("http://127.0.0.1:8001/docs", timeout=10) as response:
+        assert response.status == 200
+        assert "swagger-ui" in response.read().decode("utf-8").lower()

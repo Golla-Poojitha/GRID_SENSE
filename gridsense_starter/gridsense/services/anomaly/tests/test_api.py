@@ -47,3 +47,10 @@ def test_ready_when_scores_missing(client, monkeypatch):
     app=client.app
     with __import__("fastapi").testclient.TestClient(app) as c:
         assert_error(c.get("/ready"),503)
+
+def test_configured_model_bundle_loads_without_champion_pointer(client, monkeypatch):
+    (config.MODEL_DIR/"champion.txt").unlink()
+    monkeypatch.setattr(config, "ANOMALY_MODEL_VERSION", "v1")
+    with __import__("fastapi").testclient.TestClient(client.app) as c:
+        assert c.get("/ready").status_code == 200
+        assert c.get("/model-info").json()["model_version"] == "v1"

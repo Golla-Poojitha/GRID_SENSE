@@ -20,11 +20,17 @@ def test_hash_migration_removes_plaintext_and_login_uses_argon2(monkeypatch: pyt
 
     monkeypatch.setenv("PLATFORM_USERS_JSON", hashed_config)
     monkeypatch.setenv("JWT_SECRET", "x" * 40)
-    token, role = issue_token("operator", "test-password")
+    token, role, role_name = issue_token(
+        "operator",
+        "test-password",
+        account_lookup=lambda username: (user["password_hash"], "operator", "operator", ["forecast:read", "anomaly:read", "anomaly:feedback"]),
+    )
     claims = jwt.decode(token, "x" * 40, algorithms=["HS256"])
     assert role == "operator"
+    assert role_name == "operator"
     assert claims["sub"] == "operator"
     assert claims["role"] == "operator"
+    assert "anomaly:read" in claims["permissions"]
 
 
 def test_plaintext_user_config_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -54,3 +60,12 @@ def test_gateway_role_matrix(path: str, role: str, allowed: bool) -> None:
         with pytest.raises(HTTPException) as exc:
             authorize_path(path, user)
         assert exc.value.status_code == 403
+
+
+def test_custom_permission_is_forwarded_as_service_role() -> None:
+    custom_user = {"username": "forecast-reader", "role": "planner", "role_name": "forecast_reader",
+                   "permissions": ["forecast:read"]}
+    assert authorize_path("/api/v1/forecast/F01?horizon=24", custom_user) == "operator"
+    with pytest.raises(HTTPException) as exc:
+        authorize_path("/api/v1/anomalies", custom_user)
+    assert exc.value.status_code == 403
