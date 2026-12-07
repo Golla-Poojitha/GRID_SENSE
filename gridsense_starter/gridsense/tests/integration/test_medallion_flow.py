@@ -3,15 +3,29 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+from urllib.parse import quote
 
 import psycopg
 import pytest
 from azure.storage.blob import BlobServiceClient
+from dotenv import dotenv_values
+
+GRID_SENSE_ROOT = Path(__file__).resolve().parents[2]
+LOCAL_ENV = dotenv_values(GRID_SENSE_ROOT / ".env")
+
+
+def local_database_url() -> str:
+    password = LOCAL_ENV.get("DB_PASSWORD", "")
+    if not password:
+        return ""
+    encoded_password = quote(password, safe="")
+    return f"postgresql://gridsense:{encoded_password}@127.0.0.1:5432/gridsense"
 
 
 @pytest.fixture(scope="module")
 def database_url() -> str:
-    value = os.getenv("DATABASE_URL")
+    value = os.getenv("DATABASE_URL") or local_database_url()
     if not value:
         pytest.fail("Set DATABASE_URL to the Compose PostgreSQL service before integration tests.")
     return value
@@ -35,9 +49,10 @@ def test_bronze_has_content_addressed_blob_manifest(database_url: str) -> None:
     assert bad_paths == 0
     assert files_with_rows > 0
     assert raw_rows > 0, "CSV contents were not materialized in the Bronze Postgres schema"
-    connection_string = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+    connection_string = os.getenv("AZURE_STORAGE_CONNECTION_STRING") or LOCAL_ENV.get("AZURE_STORAGE_CONNECTION_STRING")
     if not connection_string:
         pytest.fail("Set AZURE_STORAGE_CONNECTION_STRING to verify the Bronze Blob object.")
+    connection_string = connection_string.replace("BlobEndpoint=http://azurite:10000", "BlobEndpoint=http://127.0.0.1:10000")
     sha256, blob_name, size_bytes = sample
     container = BlobServiceClient.from_connection_string(connection_string).get_container_client(
         os.getenv("BLOB_CONTAINER", "gridsense-bronze")
@@ -60,11 +75,15 @@ def test_silver_is_idempotent_and_has_a_candidate(database_url: str) -> None:
             """SELECT count(*), count(*) FILTER (WHERE model_info->>'promotion' <> 'candidate_only')
                FROM silver.model_candidates"""
         ).fetchone()
+        generated_model_rows = connection.execute(
+            "SELECT count(*) FROM silver.records WHERE table_name IN ('anomaly_features', 'anomaly_scores', 'forecasts')"
+        ).fetchone()[0]
     assert row_count > 0, "Silver has no normalized rows"
     assert bronze_sources > 0, "Silver did not consume Bronze Postgres rows"
     assert duplicate_keys == 0, "Silver replay created duplicate row keys"
     assert candidate_count > 0, "Silver did not train a versioned model candidate"
     assert promoted_count == 0, "Silver must not auto-promote a model candidate"
+    assert generated_model_rows == 0, "Regenerated model outputs must not accumulate as Silver source rows"
 
 
 def test_gold_outputs_are_versioned_and_have_silver_candidates(database_url: str) -> None:

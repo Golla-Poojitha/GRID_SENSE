@@ -48,34 +48,46 @@ From this directory (`gridsense_starter\gridsense`), create the local environmen
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Edit `.env` and set `DB_PASSWORD`, `JWT_SECRET`, and `AZURE_STORAGE_CONNECTION_STRING`. For local development, use the Azurite connection string documented in [`infra/README.md`](infra/README.md). Keep `.env` local and never commit it.
+Edit `.env` and set fresh local values for `DB_PASSWORD`, `APP_DB_PASSWORD`, `PIPELINE_DB_PASSWORD`, `MLFLOW_DB_PASSWORD`, `JWT_SECRET` (at least 32 characters), `PLATFORM_USERS_JSON`, and `GRAFANA_ADMIN_PASSWORD`. `PLATFORM_USERS_JSON` must contain Argon2id hashes; create one with `python -m app.password_hash` from `services/platform` or migrate a local plaintext config with `python -m app.password_hash --migrate-env` after loading it into your environment. Use the local Azurite connection string documented in [`infra/README.md`](infra/README.md). Keep `.env` local and never commit it.
 
-Start PostgreSQL, Azurite, and the Bronze, Silver and Gold batch containers:
+On first run, populate the shared persistent clean-data volume and train a Silver candidate. The job writes model files only under the ignored local Anomaly model directory; it does not replace its champion:
 
 ```powershell
-docker compose --env-file .env -f infra/compose.yaml up --build -d
+docker compose --env-file .env -f infra/compose.yaml --profile jobs build bronze silver gold pipeline mlflow
+docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm pipeline
+docker compose --env-file .env -f infra/compose.yaml --profile jobs build forecast-batch
+docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm --no-deps forecast-batch
 ```
 
-The three batch containers exit with code `0` after each layer finishes. PostgreSQL and Azurite stay running. Check the layer status and follow logs with:
+Then start PostgreSQL, Azurite, MLflow, Prefect, Platform, Anomaly and Forecast APIs, the Nginx gateway, unified console, and local monitoring:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml --profile apps --profile observability up --build -d
+```
+
+Open the console at `http://127.0.0.1:5173`, gateway at `http://127.0.0.1:8080`, MLflow at `http://127.0.0.1:5000`, Prefect at `http://127.0.0.1:4200`, Prometheus at `http://127.0.0.1:9090`, and Grafana at `http://127.0.0.1:3000`. Use the configured local Argon2 user to log in. Check readiness and logs with:
 
 ```powershell
 docker compose --env-file .env -f infra/compose.yaml ps --all
-docker compose --env-file .env -f infra/compose.yaml logs --tail 50 bronze silver gold
+Invoke-RestMethod http://127.0.0.1:8080/ready
+docker compose --env-file .env -f infra/compose.yaml logs --tail 50 platform-api gateway forecast-api anomaly-api
 ```
 
-To start only the Platform API after the database is ready, configure `PLATFORM_USERS_JSON` in `.env` with local accounts, such as `{"admin":{"password":"your-local-password","role":"admin"},"operator":{"password":"another-local-password","role":"operator"}}`, then run:
+Rerun the medallion ingestion and quality report on demand. Repeat this command to verify idempotency; generated reports are written under `docs/reports/`, never in `data/raw/`:
 
 ```powershell
-docker compose --env-file .env -f infra/compose.yaml up --build -d platform-api
+docker compose --env-file .env -f infra/compose.yaml --profile jobs up --build --force-recreate --abort-on-container-exit bronze silver gold pipeline
 ```
 
-Open `http://127.0.0.1:8000/docs`. Login with `POST /api/v1/auth/login` to receive an HS256 Bearer token. The pipeline status, drift and models endpoints require the `admin` role. Health, readiness and model-info endpoints are public. Drift returns an empty list until a validated detector is integrated.
+The Nginx gateway routes Forecast and Anomaly API requests and enforces role checks. `/api/v1/auth/me` accepts any configured role; Platform pipeline-status, drift, and models routes require `admin`. Drift remains empty until a validated detector is integrated. A Silver-trained model is a candidate only; promotion requires the explicit reviewed model gate and approval identity.
 
-To start the full application profile after all squads have built their images and a champion model has been approved:
+Register the inactive Prefect deployment on demand:
 
 ```powershell
-docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d
+docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm prefect-deploy
 ```
+
+Run local Python, contract, Compose, pipeline-idempotency, and API role checks with the commands in [`.github/workflows/local-stack.yml`](.github/workflows/local-stack.yml). RAG is intentionally excluded from this phase.
 
 Stop the stack and preserve local data with:
 

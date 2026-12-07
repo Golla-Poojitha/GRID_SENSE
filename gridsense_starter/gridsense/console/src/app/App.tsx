@@ -1,71 +1,83 @@
-// TEMPORARY - owned by Platform (Member A), replace with the real shell.
 import { createContext, useContext, useMemo, useState, type FormEvent } from "react";
 import { Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { setApiToken } from "../api/client";
+import { apiPost, setApiToken, type ApiError } from "../api/client";
 import AnomalyInbox from "../features/anomalies/AnomalyInbox";
+import ForecastExplorer from "../features/forecast/ForecastExplorer";
+import UnifiedOperations from "../features/platform/UnifiedOperations";
 
 type TokenSession = { token: string | null; setToken: (token: string | null) => void };
+type LoginResponse = { access_token: string; expires_in: number; token_type: string };
 const TokenContext = createContext<TokenSession | null>(null);
 
-function DevLogin() {
+function LoginControls() {
   const session = useContext(TokenContext);
-  const [tokenInput, setTokenInput] = useState("");
-  if (!session) throw new Error("DevLogin must be inside TokenContext");
-  const tokenSession = session;
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!session) throw new Error("LoginControls must be inside TokenContext");
+  const setSessionToken = session.setToken;
+  const hasActiveToken = Boolean(session.token);
 
-  function saveToken(event: FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const cleanToken = tokenInput.trim();
-    if (!cleanToken) return;
-    tokenSession.setToken(cleanToken);
-    setTokenInput("");
+    setError("");
+    setBusy(true);
+    try {
+      const response = await apiPost<LoginResponse>("/api/v1/auth/login", { username, password });
+      setSessionToken(response.access_token);
+      setPassword("");
+    } catch (cause) {
+      const apiError = cause as ApiError;
+      setError(apiError.message || "Login failed");
+    } finally {
+      setBusy(false);
+    }
   }
 
-  return <form className="dev-login" onSubmit={saveToken}>
-    {tokenSession.token ? (
-      <>
-        <span className="token-state">Operator token loaded</span>
-        <button type="button" className="quiet-button" onClick={() => tokenSession.setToken(null)}>Clear token</button>
-      </>
-    ) : (
-      <>
-        <label className="sr-only" htmlFor="dev-token">Dev login token</label>
-        <input id="dev-token" aria-label="Dev login token" type="password" autoComplete="off"
-          placeholder="Paste local operator token" value={tokenInput}
-          onChange={(event) => setTokenInput(event.target.value)} />
-        <button type="submit">Use token</button>
-      </>
-    )}
+  if (hasActiveToken) {
+    return <div className="dev-login">
+      <span className="token-state">Session token active in memory</span>
+      <button type="button" className="quiet-button" onClick={() => setSessionToken(null)}>Sign out</button>
+    </div>;
+  }
+
+  return <form className="dev-login" onSubmit={(event) => void login(event)} aria-label="Sign in">
+    <label className="sr-only" htmlFor="login-username">Username</label>
+    <input id="login-username" autoComplete="username" placeholder="Username" value={username}
+      onChange={(event) => setUsername(event.target.value)} required />
+    <label className="sr-only" htmlFor="login-password">Password</label>
+    <input id="login-password" type="password" autoComplete="current-password" placeholder="Password"
+      value={password} onChange={(event) => setPassword(event.target.value)} required />
+    <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+    {error && <span className="login-error" role="alert">{error}</span>}
   </form>;
 }
 
 export default function App() {
-  // Memory expires with the tab: localStorage is easy for injected scripts to read (XSS risk);
-  // HttpOnly cookies hide tokens from scripts but require CSRF protections on cookie-auth writes.
   const [token, setTokenState] = useState<string | null>(null);
   const session = useMemo<TokenSession>(() => ({
     token,
     setToken: (nextToken) => { setApiToken(nextToken); setTokenState(nextToken); },
   }), [token]);
 
-  return (
-    <TokenContext.Provider value={session}>
-      <div className="shell">
-        <header className="shell-header">
-          <NavLink className="brand" to="/anomalies" aria-label="GridSense home">GridSense</NavLink>
-          <nav aria-label="Main navigation" className="top-nav">
-            <NavLink to="/anomalies">Anomalies</NavLink>
-            <a href="#forecast" aria-disabled="true">Forecast</a>
-            <a href="#knowledge" aria-disabled="true">Knowledge</a>
-            <a href="#operations" aria-disabled="true">Operations</a>
-          </nav>
-          <DevLogin />
-        </header>
-        <Routes>
-          <Route path="/anomalies" element={<AnomalyInbox />} />
-          <Route path="*" element={<Navigate to="/anomalies" replace />} />
-        </Routes>
-      </div>
-    </TokenContext.Provider>
-  );
+  return <TokenContext.Provider value={session}>
+    <div className="shell">
+      <header className="shell-header">
+        <NavLink className="brand" to="/overview" aria-label="GridSense overview">GridSense</NavLink>
+        <nav aria-label="Main navigation" className="top-nav">
+          <NavLink to="/overview">Overview</NavLink>
+          <NavLink to="/forecast">Forecast</NavLink>
+          <NavLink to="/anomalies">Anomalies</NavLink>
+        </nav>
+        <LoginControls />
+      </header>
+      <Routes>
+        <Route path="/overview" element={<UnifiedOperations />} />
+        <Route path="/forecast" element={<ForecastExplorer />} />
+        <Route path="/anomalies" element={<AnomalyInbox />} />
+        <Route path="*" element={<Navigate to="/overview" replace />} />
+      </Routes>
+    </div>
+  </TokenContext.Provider>;
 }

@@ -1,0 +1,160 @@
+name: GridSense local stack
+
+on:
+  pull_request:
+    paths:
+      - "gridsense_starter/gridsense/**"
+      - ".github/workflows/local-stack.yml"
+  push:
+    branches: [main]
+    paths:
+      - "gridsense_starter/gridsense/**"
+      - ".github/workflows/local-stack.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  platform-static:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gridsense_starter/gridsense
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Platform check dependencies
+        run: python -m pip install -r services/platform/requirements-dev.txt
+      - name: Ruff
+        run: ruff check services/platform/app services/platform/tests infra/prefect tests/integration
+      - name: Compile Python
+        run: python -m compileall -q services/platform/app services/platform/tests infra/medallion infra/prefect tests/integration
+      - name: Platform unit tests
+        working-directory: gridsense_starter/gridsense/services/platform
+        run: python -m pytest -q
+      - name: Validate API contract schemas
+        run: >-
+          python -c "from pathlib import Path; from openapi_spec_validator import validate;
+          [validate(__import__('yaml').safe_load(path.read_text(encoding='utf-8'))) for path in Path('contracts/api').glob('*.yaml')];
+          print('OpenAPI contracts valid')"
+      - name: Ruff medallion data audit
+        run: ruff check infra/medallion/silver/run.py
+      - name: Console tests and production build
+        working-directory: gridsense_starter/gridsense/console
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+  compose-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: gridsense_starter/gridsense
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install integration check dependencies
+        run: python -m pip install -r services/platform/requirements.txt -r tests/integration/requirements.txt
+      - name: Create ephemeral local environment
+        run: |
+          python - <<'PY'
+          import json, os, secrets
+          from pathlib import Path
+          from argon2 import PasswordHasher
+          users = {
+              "ci-admin": {"password_hash": PasswordHasher().hash("ci-admin-local-only"), "role": "admin"},
+              "ci-operator": {"password_hash": PasswordHasher().hash("ci-operator-local-only"), "role": "operator"},
+          }
+          lines = {
+              "DB_PASSWORD": secrets.token_hex(24),
+              "APP_DB_PASSWORD": secrets.token_hex(24),
+              "PIPELINE_DB_PASSWORD": secrets.token_hex(24),
+              "MLFLOW_DB_PASSWORD": secrets.token_hex(24),
+              "JWT_SECRET": secrets.token_hex(32),
+              "PLATFORM_USERS_JSON": json.dumps(users, separators=(",", ":")),
+              "AZURE_STORAGE_CONNECTION_STRING": "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;",
+              "GRAFANA_ADMIN_USER": "local-admin",
+              "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(24),
+              "IMAGE_TAG": os.environ["GITHUB_SHA"],
+          }
+          Path(".env").write_text("\n".join(f"{key}='{value}'" for key, value in lines.items()) + "\n", encoding="utf-8")
+          PY
+      - name: Validate Compose configuration
+        run: docker compose --env-file .env -f infra/compose.yaml --profile apps --profile observability config --quiet
+      - name: Populate local medallion volumes
+        run: |
+          docker compose --env-file .env -f infra/compose.yaml --profile jobs build bronze silver gold pipeline forecast-batch mlflow
+          docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm pipeline
+          if [ -f services/forecast/models/champion.txt ]; then
+            docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm --no-deps forecast-batch
+          else
+            echo "Forecast batch deferred: no approved local champion artifact is checked in."
+          fi
+          docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm --no-deps silver python -c 'import json; import pandas as pd; import runpy; audit=runpy.run_path("/opt/medallion/run.py")["invalid_inspection_rows"]; rows=pd.DataFrame([{"meter_id":"M000001","outcome":"confirmed","inspected_on":"2024-01-01","note":"valid"},{"meter_id":"UNKNOWN","outcome":"confirmed","inspected_on":"2024-01-01","note":"bad-meter"},{"meter_id":"M000001","outcome":"invalid","inspected_on":"2024-01-01","note":"bad-outcome"},{"meter_id":"M000001","outcome":"confirmed","inspected_on":"not-a-date","note":"bad-date"}]); rejected=audit(rows,{"M000001"}); assert rejected["reason"].tolist()==["UNKNOWN_METER","UNKNOWN_OUTCOME","BAD_TIMESTAMP"]; assert rejected["row_number"].tolist()==[3,4,5]; assert json.loads(rejected.iloc[0]["raw_row"])["note"]=="bad-meter"; print("Inspection quarantine provenance check passed")'
+          quarantine_count="$(docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U gridsense -d gridsense -Atc "SELECT count(*) FROM silver.records WHERE table_name = 'quarantine_rows'")"
+          quarantine_provenance="$(docker compose --env-file .env -f infra/compose.yaml exec -T postgres psql -U gridsense -d gridsense -Atc "SELECT count(*) FROM silver.records WHERE table_name = 'quarantine_rows' AND payload ? 'source_file' AND payload ? 'row_number' AND payload ? 'reason' AND payload ? 'raw_row'")"
+          test "$quarantine_count" -gt 0
+          test "$quarantine_provenance" -gt 0
+          find docs/reports -maxdepth 1 -name 'local-data-quality-*.md' -print -quit | grep -q .
+      - name: Start local application and observability services
+        run: docker compose --env-file .env -f infra/compose.yaml --profile apps --profile observability up --build -d
+      - name: Wait for gateway and database readiness
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:8080/ready >/dev/null; then break; fi
+            sleep 5
+          done
+          curl --fail http://127.0.0.1:8080/ready
+          docker compose --env-file .env -f infra/compose.yaml ps --all
+          for service in platform-api anomaly-api forecast-api; do
+            docker compose --env-file .env -f infra/compose.yaml exec -T "$service" python -c '
+          import urllib.error, urllib.request
+          def status(path):
+              try: return urllib.request.urlopen("http://127.0.0.1:8000" + path, timeout=10).status
+              except urllib.error.HTTPError as error: return error.code
+          codes = [status(path) for path in ("/health", "/ready", "/model-info")]
+          assert codes[0] == 200 and all(code in (200, 503) for code in codes), codes
+          print("Service endpoint codes:", codes)
+          '
+          done
+      - name: Re-run medallion pipeline and assert idempotency
+        run: |
+          compose="docker compose --env-file .env -f infra/compose.yaml --profile jobs"
+          $compose build bronze silver gold pipeline forecast-batch
+          counts() {
+            docker compose --env-file .env -f infra/compose.yaml exec -T postgres \
+              psql -U gridsense -d gridsense -Atc \
+              "SELECT (SELECT count(*) FROM bronze.files), (SELECT count(*) FROM bronze.raw_rows), (SELECT count(*) FROM silver.records), (SELECT count(*) FROM silver.model_candidates), (SELECT count(*) FROM gold.model_outputs)"
+          }
+          for pass in 1 2; do
+            $compose run --rm --no-deps bronze
+            $compose run --rm --no-deps silver
+            $compose run --rm --no-deps gold
+            if [ -f services/forecast/models/champion.txt ]; then $compose run --rm --no-deps forecast-batch; fi
+            $compose run --rm --no-deps pipeline
+            current="$(counts)"
+            if [ "$pass" = 1 ]; then first="$current"; else test "$first" = "$current"; fi
+          done
+      - name: Gateway role and feature integration tests
+        run: python -m pytest -q tests/integration --ignore=tests/integration/test_rag_guardrails.py
+      - name: Verify structured degraded dependency behavior
+        run: |
+          docker compose --env-file .env -f infra/compose.yaml stop postgres
+          status="$(curl --silent --output /tmp/ready.json --write-out '%{http_code}' http://127.0.0.1:8080/ready)"
+          test "$status" = 503
+          python -c "import json; p=json.load(open('/tmp/ready.json')); assert set(p) >= {'code','message','request_id'}"
+          docker compose --env-file .env -f infra/compose.yaml start postgres
+          for attempt in $(seq 1 30); do
+            docker compose --env-file .env -f infra/compose.yaml exec -T postgres pg_isready -U gridsense -d gridsense && break
+            sleep 2
+          done
+          curl --fail http://127.0.0.1:8080/ready
+      - name: Stop local stack and preserve job data
+        if: always()
+        run: docker compose --env-file .env -f infra/compose.yaml down

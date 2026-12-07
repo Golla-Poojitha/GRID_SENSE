@@ -1,0 +1,19 @@
+groups:
+  - name: gridsense-local-health
+    rules:
+      - alert: GridSensePlatformUnavailable
+        expr: up{job="gridsense-platform"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: GridSense Platform API is unavailable
+          description: Check the platform-api container and PostgreSQL readiness.
+      - alert: GridSenseForecastUnavailable
+        expr: up{job="gridsense-forecast"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: GridSense Forecast API is unavailable
+          description: Check forecast-api logs and its PostgreSQL dependency.

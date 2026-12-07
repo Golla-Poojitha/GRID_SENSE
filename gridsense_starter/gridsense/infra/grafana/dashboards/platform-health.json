@@ -1,0 +1,16 @@
+{
+  "uid": "gridsense-platform-health",
+  "title": "GridSense Platform Health",
+  "tags": ["gridsense", "platform"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    { "id": 1, "type": "stat", "title": "Platform API up", "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 }, "targets": [{ "expr": "up{job=\"gridsense-platform\"}", "refId": "A" }] },
+    { "id": 2, "type": "stat", "title": "Forecast API up", "gridPos": { "x": 6, "y": 0, "w": 6, "h": 5 }, "targets": [{ "expr": "up{job=\"gridsense-forecast\"}", "refId": "A" }] },
+    { "id": 3, "type": "timeseries", "title": "Platform requests / second", "gridPos": { "x": 0, "y": 5, "w": 12, "h": 8 }, "targets": [{ "expr": "sum by (status) (rate(gridsense_http_requests_total[5m]))", "legendFormat": "{{status}}", "refId": "A" }] },
+    { "id": 4, "type": "timeseries", "title": "Platform API p95 latency", "gridPos": { "x": 12, "y": 5, "w": 12, "h": 8 }, "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(gridsense_http_request_duration_seconds_bucket[5m])))", "legendFormat": "p95", "refId": "A" }] }
+  ]
+}

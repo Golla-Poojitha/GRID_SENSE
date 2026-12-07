@@ -1,0 +1,14 @@
+name: gridsense-local
+prefect-version: 3.2.3
+
+pull: []
+
+deployments:
+  - name: readiness-check
+    entrypoint: flows.py:platform_readiness
+    description: On-demand local dependency health check for the GridSense Platform API.
+    tags: [local, platform]
+    work_pool:
+      name: gridsense-process
+      work_queue_name: default
+    # No schedule is configured: sample data is static and pipeline runs are manual.

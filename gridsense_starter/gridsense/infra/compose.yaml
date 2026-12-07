@@ -5,8 +5,11 @@ services:
     image: postgres:16.16-alpine3.24
     environment:
       POSTGRES_USER: gridsense
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
       POSTGRES_DB: gridsense
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?Set MLFLOW_DB_PASSWORD in .env}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
@@ -20,6 +23,23 @@ services:
       retries: 20
     restart: unless-stopped
 
+  db-migrate:
+    image: postgres:16.16-alpine3.24
+    profiles: [apps, jobs]
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in .env}@postgres:5432/gridsense
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+      PIPELINE_DB_PASSWORD: ${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}
+      MLFLOW_DB_PASSWORD: ${MLFLOW_DB_PASSWORD:?Set MLFLOW_DB_PASSWORD in .env}
+    volumes:
+      - ./postgres/003_roles.sql:/migrations/003_roles.sql:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["psql \"$${DATABASE_URL}\" -v ON_ERROR_STOP=1 -f /migrations/003_roles.sql"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite:3.38.0
     command: ["azurite-blob", "--blobHost", "0.0.0.0", "--location", "/data", "--disableTelemetry"]
@@ -27,56 +47,71 @@ services:
       - "127.0.0.1:10000:10000"
     volumes:
       - azurite-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('net').connect(10000, '127.0.0.1').on('connect', function(){process.exit(0)}).on('error', function(){process.exit(1)})"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   bronze:
-    image: "gridsense-bronze:${IMAGE_TAG:-dev}"
+    profiles: [jobs]
+    image: "gridsense-bronze:${IMAGE_TAG:-local}"
     build:
       context: ../..
       dockerfile: gridsense/infra/medallion/bronze/Dockerfile
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in the root .env file}
+      DATABASE_URL: postgresql://gridsense_pipeline:${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}@postgres:5432/gridsense
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in .env}
       BLOB_CONTAINER: gridsense-bronze
       RAW_DATA_DIR: /data/raw
     volumes:
       - ../data/raw:/data/raw:ro
     depends_on:
+      db-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       azurite:
-        condition: service_started
+        condition: service_healthy
     restart: "no"
 
   silver:
-    image: "gridsense-silver:${IMAGE_TAG:-dev}"
+    profiles: [jobs]
+    image: "gridsense-silver:${IMAGE_TAG:-local}"
     build:
       context: ../..
       dockerfile: gridsense/infra/medallion/silver/Dockerfile
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in the root .env file}
+      DATABASE_URL: postgresql://gridsense_pipeline:${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}@postgres:5432/gridsense
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in .env}
       BLOB_CONTAINER: gridsense-bronze
       DATA_RAW: /app/data/raw
       CLEAN_DIR: /app/clean
       MODEL_DIR: /models
-      MODEL_VERSION: "candidate-${IMAGE_TAG:-dev}"
+      MODEL_VERSION: "candidate-${IMAGE_TAG:-local}"
+      MLFLOW_TRACKING_URI: http://mlflow:5000
     volumes:
       - bronze-staging:/app/data/raw
       - clean-data:/app/clean
-      - model-artifacts:/models
+      - ../services/anomaly/models:/models
     depends_on:
       bronze:
         condition: service_completed_successfully
+      db-migrate:
+        condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
     restart: "no"
 
   gold:
-    image: "gridsense-gold:${IMAGE_TAG:-dev}"
+    profiles: [jobs]
+    image: "gridsense-gold:${IMAGE_TAG:-local}"
     build:
       context: ../..
       dockerfile: gridsense/infra/medallion/gold/Dockerfile
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      DATABASE_URL: postgresql://gridsense_pipeline:${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}@postgres:5432/gridsense
       CLEAN_DIR: /app/clean
     volumes:
       - clean-data:/app/clean:ro
@@ -85,100 +120,307 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
+  pipeline:
+    profiles: [jobs]
+    image: "gridsense-platform:${IMAGE_TAG:-local}"
+    build:
+      context: ../services/platform
+      dockerfile: Dockerfile
+    command: ["python", "-m", "app.quality_report"]
+    environment:
+      DATABASE_URL: postgresql://gridsense_pipeline:${PIPELINE_DB_PASSWORD:?Set PIPELINE_DB_PASSWORD in .env}@postgres:5432/gridsense
+      QUALITY_REPORT_DIR: /reports
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      IMAGE_TAG: ${IMAGE_TAG:-local}
+    volumes:
+      - ../docs/reports:/reports
+    depends_on:
+      gold:
+        condition: service_completed_successfully
+    restart: "no"
+
+  forecast-batch:
+    profiles: [jobs]
+    image: "gridsense-forecast:${IMAGE_TAG:-local}"
+    build:
+      context: ../services/forecast
+      dockerfile: Dockerfile
+    command: ["python", "-m", "scripts.run_batch_forecast"]
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      CLEAN_DIR: /app/clean
+      DATA_RAW: /app/data/raw
+      MODEL_DIR: /app/models
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    volumes:
+      - ../data/raw:/app/data/raw:ro
+      - clean-data:/app/clean
+      - ../services/forecast/models:/app/models:ro
+    depends_on:
+      gold:
+        condition: service_completed_successfully
+    restart: "no"
+
+  anomaly-model-gate:
+    profiles: [jobs]
+    image: "gridsense-platform:${IMAGE_TAG:-local}"
+    entrypoint: ["python", "-m", "app.model_gate"]
+    environment:
+      MODEL_DIR: /models
+    volumes:
+      - ../services/anomaly/models:/models
+      - ../docs/gates:/gates:ro
+    restart: "no"
+
+  forecast-model-gate:
+    profiles: [jobs]
+    image: "gridsense-platform:${IMAGE_TAG:-local}"
+    entrypoint: ["python", "-m", "app.model_gate"]
+    environment:
+      MODEL_DIR: /models
+    volumes:
+      - ../services/forecast/models:/models
+      - ../docs/gates:/gates:ro
+    restart: "no"
+
+  mlflow:
+    profiles: [apps, jobs]
+    image: "gridsense-mlflow:${IMAGE_TAG:-local}"
+    build:
+      context: .
+      dockerfile: mlflow/Dockerfile
+    command:
+      - mlflow
+      - server
+      - --host
+      - 0.0.0.0
+      - --port
+      - "5000"
+      - --backend-store-uri
+      - postgresql://mlflow:${MLFLOW_DB_PASSWORD:?Set MLFLOW_DB_PASSWORD in .env}@postgres:5432/mlflow
+      - --serve-artifacts
+      - --artifacts-destination
+      - /mlartifacts
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - mlflow-artifacts:/mlartifacts
+    depends_on:
+      db-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  prefect-server:
+    profiles: [apps, jobs]
+    image: prefecthq/prefect:3.2.3-python3.12
+    command: ["prefect", "server", "start", "--host", "0.0.0.0"]
+    environment:
+      PREFECT_SERVER_API_HOST: 0.0.0.0
+      PREFECT_SERVER_UI_API_URL: http://127.0.0.1:4200/api
+      PREFECT_SERVER_DATABASE_CONNECTION_URL: sqlite+aiosqlite:////prefect-data/prefect.db
+    ports:
+      - "127.0.0.1:4200:4200"
+    volumes:
+      - prefect-data:/prefect-data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:4200/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  prefect-pool:
+    profiles: [apps, jobs]
+    image: prefecthq/prefect:3.2.3-python3.12
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["prefect work-pool inspect gridsense-process >/dev/null 2>&1 || prefect work-pool create gridsense-process --type process"]
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+    depends_on:
+      prefect-server:
+        condition: service_healthy
+    restart: "no"
+
+  prefect-worker:
+    profiles: [apps]
+    image: prefecthq/prefect:3.2.3-python3.12
+    command: ["prefect", "worker", "start", "--pool", "gridsense-process", "--type", "process"]
+    working_dir: /workspace
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+    volumes:
+      - ./prefect:/workspace:ro
+    depends_on:
+      prefect-pool:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  prefect-deploy:
+    profiles: [jobs]
+    image: prefecthq/prefect:3.2.3-python3.12
+    working_dir: /workspace
+    command: ["prefect", "deploy", "--all", "--prefect-file", "/workspace/prefect.yaml"]
+    environment:
+      PREFECT_API_URL: http://prefect-server:4200/api
+    volumes:
+      - ./prefect:/workspace:ro
+    depends_on:
+      prefect-pool:
+        condition: service_completed_successfully
+    restart: "no"
+
   anomaly-api:
     profiles: [apps]
-    image: "gridsense-anomaly:${IMAGE_TAG:-dev}"
+    image: "gridsense-anomaly:${IMAGE_TAG:-local}"
     build:
       context: ../services/anomaly
       dockerfile: Dockerfile
     environment:
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       DATA_RAW: /app/data/raw
       CLEAN_DIR: /app/clean
-      MODEL_DIR: /app/models
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-    ports:
-      - "8001:8000"
-    volumes:
-      - bronze-staging:/app/data/raw:ro
-      - clean-data:/app/clean:ro
-      - model-artifacts:/app/models:ro
-    depends_on:
-      gold:
-        condition: service_completed_successfully
-    restart: unless-stopped
-
-  console:
-    profiles: [apps]
-    image: "gridsense-console:${IMAGE_TAG:-dev}"
-    build:
-      context: ../console
-      dockerfile: Dockerfile
-    ports:
-      - "5173:8080"
-    depends_on:
-      anomaly-api:
-        condition: service_started
-    restart: unless-stopped
-
-  platform-api:
-    profiles: [apps]
-    image: "gridsense-platform:${IMAGE_TAG:-dev}"
-    build:
-      context: ../services/platform
-      dockerfile: Dockerfile
-    environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
-      PLATFORM_USERS_JSON: ${PLATFORM_USERS_JSON:-}
       MODEL_DIR: /models
     volumes:
-      - model-artifacts:/models:ro
-    ports:
-      - "8000:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
+      - ../data/raw:/app/data/raw:ro
+      - clean-data:/app/clean:ro
+      - ../services/anomaly/models:/models:ro
     restart: unless-stopped
 
   forecast-api:
     profiles: [apps]
-    image: "${FORECAST_IMAGE:-gridsense-forecast:dev}"
+    image: "gridsense-forecast:${IMAGE_TAG:-local}"
+    build:
+      context: ../services/forecast
+      dockerfile: Dockerfile
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-    ports:
-      - "8002:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      CLEAN_DIR: /app/clean
+      DATA_RAW: /app/data/raw
+      MODEL_DIR: /app/models
+    volumes:
+      - ../data/raw:/app/data/raw:ro
+      - clean-data:/app/clean:ro
+      - ../services/forecast/models:/app/models:ro
+    restart: unless-stopped
 
-  knowledge-api:
+  platform-api:
     profiles: [apps]
-    image: "${KNOWLEDGE_IMAGE:-gridsense-knowledge:dev}"
+    image: "gridsense-platform:${IMAGE_TAG:-local}"
+    build:
+      context: ../services/platform
+      dockerfile: Dockerfile
     environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-      LLM_API_KEY: ${LLM_API_KEY:-}
-    ports:
-      - "8003:8000"
+      DATABASE_URL: postgresql://gridsense_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@postgres:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      PLATFORM_USERS_JSON: ${PLATFORM_USERS_JSON:?Set Argon2 PLATFORM_USERS_JSON in .env}
+      MODEL_DIR: /models
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    volumes:
+      - ../services/anomaly/models:/models:ro
     depends_on:
+      db-migrate:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      mlflow:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
 
-  agent-api:
+  gateway:
     profiles: [apps]
-    image: "${AGENT_IMAGE:-gridsense-agent:dev}"
-    environment:
-      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
-      LLM_API_KEY: ${LLM_API_KEY:-}
+    image: nginx:1.27-alpine
     ports:
-      - "8004:8000"
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
-      postgres:
+      platform-api:
         condition: service_healthy
+      anomaly-api:
+        condition: service_healthy
+      forecast-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/gateway-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  console:
+    profiles: [apps]
+    image: "gridsense-console:${IMAGE_TAG:-local}"
+    build:
+      context: ../console
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5173:8080"
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v2.55.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--web.enable-lifecycle"]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      platform-api:
+        condition: service_healthy
+      forecast-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/bin/prometheus", "--version"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:11.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
 
 volumes:
   postgres-data:
   azurite-data:
   clean-data:
-  model-artifacts:
   bronze-staging:
+  mlflow-artifacts:
+  prefect-data:
+  prometheus-data:
+  grafana-data:

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import os
+import json
+import logging
+import time
 import uuid
 from pathlib import Path
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 from app.schemas import (
     DriftResponse,
@@ -21,18 +25,47 @@ from app.schemas import (
     TokenResponse,
     UserResponse,
 )
-from app.security import TOKEN_TTL_SECONDS, current_user, issue_token, require_admin
+from app.security import (
+    TOKEN_TTL_SECONDS,
+    authorize_path,
+    current_user,
+    issue_token,
+    require_admin,
+)
 
 API_VERSION = "0.1.0-stub"
 MODEL_DIR = Path(os.getenv("MODEL_DIR", "/models"))
 app = FastAPI(title="GridSense Platform API", version=API_VERSION)
+logger = logging.getLogger("gridsense.platform")
+REQUESTS = Counter(
+    "gridsense_http_requests_total", "HTTP requests served by GridSense Platform API",
+    ("method", "route", "status"),
+)
+REQUEST_DURATION = Histogram(
+    "gridsense_http_request_duration_seconds", "Platform API request duration",
+    ("method", "route"),
+)
 
 
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
     request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
     request.state.request_id = request_id
-    response = await call_next(request)
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+    finally:
+        elapsed = time.perf_counter() - started
+        route = getattr(request.scope.get("route"), "path", None) or "__unmatched__"
+        if request.url.path != "/metrics":
+            REQUESTS.labels(request.method, route, str(status_code)).inc()
+            REQUEST_DURATION.labels(request.method, route).observe(elapsed)
+        logger.info(json.dumps({
+            "event": "http_request", "request_id": request_id, "method": request.method,
+            "path": request.url.path, "status": status_code, "duration_ms": round(elapsed * 1000, 3),
+        }, separators=(",", ":")))
     response.headers["X-Request-ID"] = request_id
     return response
 
@@ -52,6 +85,16 @@ async def validation_error_response(request: Request, exc: RequestValidationErro
     return JSONResponse(
         status_code=422,
         content={"code": "validation_error", "message": "Request validation failed",
+                 "request_id": getattr(request.state, "request_id", "")},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_error_response(request: Request, exc: Exception):
+    logger.exception("Unhandled Platform API error", extra={"request_id": getattr(request.state, "request_id", "")})
+    return JSONResponse(
+        status_code=500,
+        content={"code": "internal_error", "message": "The request could not be completed",
                  "request_id": getattr(request.state, "request_id", "")},
     )
 
@@ -87,6 +130,15 @@ def login(body: LoginRequest):
 @app.get("/api/v1/auth/me", response_model=UserResponse)
 def me(user: dict[str, str] = Depends(current_user)):
     return user
+
+
+@app.get("/internal/authorize", status_code=204, include_in_schema=False)
+def gateway_authorize(
+    original_uri: str = Header(alias="X-Original-URI"),
+    user: dict[str, str] = Depends(current_user),
+):
+    authorize_path(original_uri, user)
+    return Response(status_code=204)
 
 
 @app.get("/api/v1/platform/pipeline-status", response_model=PipelineStatusResponse)
@@ -160,3 +212,8 @@ def model_info():
         "candidate_version": latest[0] if latest else None,
         "candidate_created_at": latest[1].isoformat() if latest else None,
     }
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
