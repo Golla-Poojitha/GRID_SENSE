@@ -1,0 +1,51 @@
+import { useState } from "react";
+import { useSubmitFeedback } from "./api";
+import { ApiState } from "./StateViews";
+import type { FeedbackIn, FeedbackOutcome } from "./types";
+
+const options: Array<{ outcome: FeedbackOutcome; label: string }> = [
+  { outcome: "confirmed", label: "Confirmed" },
+  { outcome: "false_positive", label: "False positive" },
+  { outcome: "no_issue", label: "No issue" },
+  { outcome: "access_denied", label: "Access denied" },
+];
+
+export default function FeedbackButtons({ meterId }: { meterId: string }) {
+  const [inspector, setInspector] = useState("");
+  const [notes, setNotes] = useState("");
+  const [pendingOutcome, setPendingOutcome] = useState<FeedbackOutcome | null>(null);
+  const mutation = useSubmitFeedback();
+
+  function submit() {
+    if (!pendingOutcome || !inspector.trim()) return;
+    const body: FeedbackIn = { outcome: pendingOutcome, inspector: inspector.trim() };
+    if (notes.trim()) body.notes = notes.trim();
+    mutation.mutate({ meterId, body }, { onSuccess: () => setPendingOutcome(null) });
+  }
+
+  return <section className="feedback-section" aria-labelledby="feedback-title">
+    <h3 id="feedback-title">Inspection feedback</h3>
+    <div className="feedback-fields">
+      <label>Inspector <input value={inspector} maxLength={50} required onChange={(event) => setInspector(event.target.value)} placeholder="Your name" /></label>
+      <label>Notes (optional) <textarea value={notes} maxLength={500} rows={2} onChange={(event) => setNotes(event.target.value)} placeholder="Add a short note" /></label>
+    </div>
+    <div className="feedback-actions">
+      {options.map(({ outcome, label }) => <button key={outcome} type="button" disabled={mutation.isPending || !inspector.trim()}
+        onClick={() => { mutation.reset(); setPendingOutcome(outcome); }}>{label}</button>)}
+    </div>
+    {pendingOutcome && <div className="confirm-box" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-description">
+      <h4 id="confirm-title">Confirm inspection outcome</h4>
+      <p id="confirm-description">Record {pendingOutcome.replace(/_/g, " ").toUpperCase()} for {meterId}? This saves one inspection label.</p>
+      <div className="feedback-actions">
+        <button type="button" className="primary-button" disabled={mutation.isPending || !inspector.trim()} onClick={submit}>
+          {mutation.isPending ? "Saving…" : "Yes, record"}
+        </button>
+        <button type="button" disabled={mutation.isPending} onClick={() => setPendingOutcome(null)}>Cancel</button>
+      </div>
+    </div>}
+    {mutation.isSuccess && <p className="success-message" role="status">
+      {mutation.data.status === "already_recorded" ? "Already recorded" : `Saved (${mutation.data.inspection_id})`}
+    </p>}
+    {mutation.isError && <ApiState error={mutation.error} />}
+  </section>;
+}

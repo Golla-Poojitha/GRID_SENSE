@@ -35,6 +35,33 @@ Every modelling method, feature, blend and threshold. Nothing is prescribed.
 ## Standards that apply
 Section 6 (FastAPI) and Section 7 (React) of the brief. Definition of done: Section 9.3. Evaluation criteria: Section 11.
 
+## Running the API
+
+Install dependencies and start from this directory:
+
+```powershell
+python -m pip install -r requirements.txt
+$env:JWT_SECRET = "a-local-secret-of-your-choice"
+python -m app.services.scoring
+python -m uvicorn app.main:app --reload --port 8001
+```
+
+The API reads `CLEAN_DIR` and `MODEL_DIR` from the shared service config and requires a champion model plus `anomaly_scores.parquet` to be ready. `JWT_SECRET` must be set; protected routes accept HS256 bearer tokens with a role claim of `operator`.
+
+Generate a short lived local operator token with:
+
+```powershell
+python scripts/make_dev_token.py
+```
+
+Protected endpoints are `GET /api/v1/anomalies`, `GET /api/v1/anomalies/{meter_id}`, and `POST /api/v1/anomalies/{meter_id}/feedback`. Public service endpoints are `/health`, `/ready`, and `/model-info`. Feedback accepts an optional `Idempotency-Key`; retries with the same key return `already_recorded` and HTTP 201. Without a key, retries by the same inspector for the same meter and outcome on the same Kolkata date use the same ID.
+
+Run the API tests from this directory:
+
+```powershell
+python -m pytest -q
+```
+
 ## Suggested layout
 ```
 services/anomaly/
