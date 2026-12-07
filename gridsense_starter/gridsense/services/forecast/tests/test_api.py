@@ -1,5 +1,4 @@
 """FastAPI endpoint, auth, error envelope, idempotency, and readiness tests."""
-import pandas as pd
 from fastapi.testclient import TestClient
 
 from app.core import config
@@ -81,6 +80,9 @@ def test_forecast_payload_shapes_and_idempotency(client, auth_headers):
     assert body["feeder_id"] == "F01"
     assert body["model_version"] == "forecast-test-v1"
     assert len(body["points"]) == 12
+    assert len(body["actuals"]) == 12
+    assert all(point["actual_kw"] is not None for point in body["actuals"])
+    assert body["actuals"][-1]["target_ts"] < body["points"][0]["target_ts"]
 
     r_sum = client.get("/api/v1/forecast/summary", headers=auth_headers)
     assert r_sum.status_code == 200

@@ -12,25 +12,26 @@ import {
   YAxis,
 } from "recharts";
 import { formatIstDateTime, formatIstHourTick, formatKw } from "./format";
-import type { HourPoint } from "./types";
+import type { ActualPoint, HourPoint } from "./types";
 
 type Props = {
   feederId: string;
   points: HourPoint[];
+  actuals?: ActualPoint[];
   ratedKw?: number | null;
 };
 
 type ChartDatum = {
   ts: string;
-  predicted_kw: number;
+  predicted_kw: number | null;
   actual_kw: number | null;
   bandBase: number | null;
   bandRange: number | null;
 };
 
-export default function ForecastChart({ feederId, points, ratedKw }: Props) {
+export default function ForecastChart({ feederId, points, actuals = [], ratedKw }: Props) {
   const hasIntervals = points.some((p) => p.p10_kw != null && p.p90_kw != null);
-  const hasActuals = points.some((p) => p.actual_kw != null);
+  const hasActuals = actuals.some((p) => p.actual_kw != null) || points.some((p) => p.actual_kw != null);
 
   let peakPoint: HourPoint | null = null;
   for (const pt of points) {
@@ -39,17 +40,35 @@ export default function ForecastChart({ feederId, points, ratedKw }: Props) {
     }
   }
 
-  const data: ChartDatum[] = points.map((p) => {
+  const dataByTimestamp = new Map<string, ChartDatum>();
+  for (const actual of actuals) {
+    dataByTimestamp.set(actual.target_ts, {
+      ts: actual.target_ts,
+      predicted_kw: null,
+      actual_kw: actual.actual_kw,
+      bandBase: null,
+      bandRange: null,
+    });
+  }
+  for (const p of points) {
     const low = p.p10_kw ?? null;
     const high = p.p90_kw ?? null;
-    return {
+    const datum = dataByTimestamp.get(p.target_ts) ?? {
       ts: p.target_ts,
-      predicted_kw: p.predicted_kw,
-      actual_kw: p.actual_kw ?? null,
-      bandBase: low,
-      bandRange: low != null && high != null ? Math.max(0, high - low) : null,
+      predicted_kw: null,
+      actual_kw: null,
+      bandBase: null,
+      bandRange: null,
     };
-  });
+    datum.predicted_kw = p.predicted_kw;
+    datum.actual_kw = p.actual_kw ?? datum.actual_kw;
+    datum.bandBase = low;
+    datum.bandRange = low != null && high != null ? Math.max(0, high - low) : null;
+    dataByTimestamp.set(p.target_ts, datum);
+  }
+  const data = Array.from(dataByTimestamp.values()).sort(
+    (left, right) => Date.parse(left.ts) - Date.parse(right.ts),
+  );
 
   return (
     <section className="forecast-card" aria-labelledby="forecast-chart-heading">

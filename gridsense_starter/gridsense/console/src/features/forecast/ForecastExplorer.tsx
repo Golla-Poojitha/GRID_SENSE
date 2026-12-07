@@ -160,6 +160,7 @@ export default function ForecastExplorer() {
             <ForecastChart
               feederId={forecastQuery.data.feeder_id}
               points={forecastQuery.data.points}
+              actuals={forecastQuery.data.actuals}
               ratedKw={selectedSummary?.rated_kw}
             />
           )}

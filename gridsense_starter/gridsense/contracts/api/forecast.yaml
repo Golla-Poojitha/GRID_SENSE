@@ -156,6 +156,34 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Point'
+        actuals:
+          type: array
+          description: Recent observed hourly load for the same duration as the forecast horizon; missing hours are null.
+          items:
+            $ref: '#/components/schemas/ActualPoint'
+    ActualPoint:
+      type: object
+      properties:
+        target_ts:
+          type: string
+          format: date-time
+        actual_kw:
+          type: number
+          nullable: true
+        actuals:
+          type: array
+          description: Recent observed hourly load for the same duration as the forecast horizon; missing hours are null.
+          items:
+            $ref: '#/components/schemas/ActualPoint'
+    ActualPoint:
+      type: object
+      properties:
+        target_ts:
+          type: string
+          format: date-time
+        actual_kw:
+          type: number
+          nullable: true
     ForecastSummary:
       type: object
       properties:

@@ -58,6 +58,10 @@ const sampleForecast: ForecastOut = {
     { target_ts: "2024-09-30T18:30:00Z", predicted_kw: 38.2, actual_kw: 37.9, p10_kw: 34.0, p90_kw: 42.5 },
     { target_ts: "2024-10-01T13:30:00Z", predicted_kw: 61.5, actual_kw: null, p10_kw: 56.0, p90_kw: 67.0 },
   ],
+  actuals: [
+    { target_ts: "2024-09-30T16:30:00Z", actual_kw: 36.5 },
+    { target_ts: "2024-09-30T17:30:00Z", actual_kw: 37.2 },
+  ],
 };
 
 const sampleAccuracy: AccuracyOut = {

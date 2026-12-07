@@ -13,6 +13,12 @@ class HourPoint(BaseModel):
     p90_kw: float | None = Field(default=None, ge=0)
 
 
+class ActualPoint(BaseModel):
+    """Observed hourly load for the historical portion of the chart."""
+    target_ts: datetime
+    actual_kw: float | None = Field(default=None, ge=0)
+
+
 class ForecastOut(BaseModel):
     """Response contract for GET /api/v1/forecast/{feeder_id}."""
     feeder_id: str
@@ -20,6 +26,7 @@ class ForecastOut(BaseModel):
     as_of: datetime | None = None
     is_stale: bool = False
     points: list[HourPoint]
+    actuals: list[ActualPoint] = Field(default_factory=list)
 
 
 class ForecastSummaryItem(BaseModel):

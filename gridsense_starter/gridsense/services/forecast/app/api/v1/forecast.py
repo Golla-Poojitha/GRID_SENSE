@@ -1,13 +1,13 @@
 """Forecast API v1 routers (parse, validate, call repository/service, return)."""
 from typing import Annotated
 
-import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 
 from app.core import config
 from app.core.security import require_role
 from app.schemas.forecast import (
+    ActualPoint,
     AccuracyOut,
     ForecastOut,
     ForecastSummaryItem,
@@ -113,28 +113,41 @@ def get_feeder_forecast(
     if fg.empty:
         raise HTTPException(status_code=404, detail=f"No persisted forecast for feeder {fid}")
 
-    # Build optional actuals lookup when historical/evaluation actuals overlap target_ts
-    actual_map: dict[pd.Timestamp, float] = {}
-    if clean_load_df is not None and not clean_load_df.empty:
-        cl_f = clean_load_df[(clean_load_df["feeder_id"] == fid) & clean_load_df["load_kw"].notna()]
-        actual_map = dict(zip(cl_f["ts_start"], cl_f["load_kw"]))
-
     fg_slice = fg.iloc[:horizon]
     points: list[HourPoint] = []
     for _, row in fg_slice.iterrows():
         ts = row["target_ts"]
-        act = actual_map.get(ts)
         p10 = float(row["p10_kw"]) if "p10_kw" in row and pd.notna(row["p10_kw"]) else None
         p90 = float(row["p90_kw"]) if "p90_kw" in row and pd.notna(row["p90_kw"]) else None
         points.append(
             HourPoint(
                 target_ts=ts.to_pydatetime(),
                 predicted_kw=round(float(row["predicted_kw"]), 4),
-                actual_kw=round(float(act), 4) if act is not None else None,
                 p10_kw=round(p10, 4) if p10 is not None else None,
                 p90_kw=round(p90, 4) if p90 is not None else None,
             )
         )
+
+    # Add a matching recent history window so the chart can show observed actuals
+    # beside future predictions. Explicit nulls keep missing hours as visible gaps.
+    actuals: list[ActualPoint] = []
+    if as_of is not None and clean_load_df is not None and not clean_load_df.empty:
+        history_start = as_of - pd.Timedelta(hours=horizon)
+        history = clean_load_df[
+            (clean_load_df["feeder_id"] == fid)
+            & (clean_load_df["ts_start"] >= history_start)
+            & (clean_load_df["ts_start"] < as_of)
+        ][["ts_start", "load_kw"]].copy()
+        history["ts_start"] = pd.to_datetime(history["ts_start"], utc=True)
+        values = history.set_index("ts_start")["load_kw"]
+        for ts in pd.date_range(start=history_start, periods=horizon, freq="h"):
+            value = values.get(ts)
+            actuals.append(
+                ActualPoint(
+                    target_ts=ts.to_pydatetime(),
+                    actual_kw=round(float(value), 4) if value is not None and pd.notna(value) else None,
+                )
+            )
 
     return ForecastOut(
         feeder_id=fid,
@@ -142,6 +155,7 @@ def get_feeder_forecast(
         as_of=as_of.to_pydatetime() if as_of is not None else None,
         is_stale=_is_stale(as_of, clean_load_df),
         points=points,
+        actuals=actuals,
     )
 
 

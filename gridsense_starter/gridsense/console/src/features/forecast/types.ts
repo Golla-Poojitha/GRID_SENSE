@@ -6,12 +6,18 @@ export type HourPoint = {
   p90_kw?: number | null;
 };
 
+export type ActualPoint = {
+  target_ts: string;
+  actual_kw: number | null;
+};
+
 export type ForecastOut = {
   feeder_id: string;
   model_version: string;
   as_of?: string | null;
   is_stale?: boolean;
   points: HourPoint[];
+  actuals?: ActualPoint[];
 };
 
 export type ForecastSummaryItem = {
