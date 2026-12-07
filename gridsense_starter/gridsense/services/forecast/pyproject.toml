@@ -1,0 +1,9 @@
+[project]
+name = "gridsense-forecast"
+version = "1.0.0"
+description = "GridSense hourly feeder demand forecasting service"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
