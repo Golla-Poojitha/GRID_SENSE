@@ -1,7 +1,7 @@
 # GridSense: integrated capstone starter
 
 Five squads build one product: a control-room platform for an electricity distribution utility.
-This folder is the starting skeleton. It contains structure, contracts, data and instructions. It does not contain solutions.
+This folder contains the GridSense project, shared contracts, synthetic starter data and squad instructions.
 
 ## Read in this order
 1. `docs/GridSense_Capstone_Project_Brief.pdf` : the full brief (architecture, flows, algorithms, standards, evaluation).
@@ -38,4 +38,49 @@ docs/               brief, templates for decisions, model cards, runbooks
 - Every squad documents its decisions (templates in `docs/`).
 
 ## What is deliberately not provided
-No Dockerfiles, Compose file, CI workflows, model code, API code or UI code. Building those is the work being assessed.
+Forecast, Knowledge and Agent API images are still supplied by their owning squads. This starter includes the Platform API stub and Docker build, as well as the Anomaly API/console images.
+
+## Start the project (Windows PowerShell)
+
+From this directory (`gridsense_starter\gridsense`), create the local environment file once:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+Edit `.env` and set `DB_PASSWORD`, `JWT_SECRET`, and `AZURE_STORAGE_CONNECTION_STRING`. For local development, use the Azurite connection string documented in [`infra/README.md`](infra/README.md). Keep `.env` local and never commit it.
+
+Start PostgreSQL, Azurite, and the Bronze, Silver and Gold batch containers:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml up --build -d
+```
+
+The three batch containers exit with code `0` after each layer finishes. PostgreSQL and Azurite stay running. Check the layer status and follow logs with:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml ps --all
+docker compose --env-file .env -f infra/compose.yaml logs --tail 50 bronze silver gold
+```
+
+To start only the Platform API after the database is ready, configure `PLATFORM_USERS_JSON` in `.env` with local accounts, such as `{"admin":{"password":"your-local-password","role":"admin"},"operator":{"password":"another-local-password","role":"operator"}}`, then run:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml up --build -d platform-api
+```
+
+Open `http://127.0.0.1:8000/docs`. Login with `POST /api/v1/auth/login` to receive an HS256 Bearer token. The pipeline status, drift and models endpoints require the `admin` role. Health, readiness and model-info endpoints are public. Drift returns an empty list until a validated detector is integrated.
+
+To start the full application profile after all squads have built their images and a champion model has been approved:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d
+```
+
+Stop the stack and preserve local data with:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml down
+```
+
+`down -v` also deletes the local PostgreSQL, Blob, clean-data and model volumes.

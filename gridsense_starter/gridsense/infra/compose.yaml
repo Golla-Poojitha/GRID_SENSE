@@ -1,0 +1,184 @@
+name: gridsense
+
+services:
+  postgres:
+    image: postgres:16.16-alpine3.24
+    environment:
+      POSTGRES_USER: gridsense
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}
+      POSTGRES_DB: gridsense
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../contracts/tables.sql:/docker-entrypoint-initdb.d/001_shared_tables.sql:ro
+      - ./postgres/002_medallion.sql:/docker-entrypoint-initdb.d/002_medallion.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridsense -d gridsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.38.0
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--location", "/data", "--disableTelemetry"]
+    ports:
+      - "127.0.0.1:10000:10000"
+    volumes:
+      - azurite-data:/data
+    restart: unless-stopped
+
+  bronze:
+    image: "gridsense-bronze:${IMAGE_TAG:-dev}"
+    build:
+      context: ../..
+      dockerfile: gridsense/infra/medallion/bronze/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in the root .env file}
+      BLOB_CONTAINER: gridsense-bronze
+      RAW_DATA_DIR: /data/raw
+    volumes:
+      - ../data/raw:/data/raw:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      azurite:
+        condition: service_started
+    restart: "no"
+
+  silver:
+    image: "gridsense-silver:${IMAGE_TAG:-dev}"
+    build:
+      context: ../..
+      dockerfile: gridsense/infra/medallion/silver/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:?Set AZURE_STORAGE_CONNECTION_STRING in the root .env file}
+      BLOB_CONTAINER: gridsense-bronze
+      DATA_RAW: /app/data/raw
+      CLEAN_DIR: /app/clean
+      MODEL_DIR: /models
+      MODEL_VERSION: "candidate-${IMAGE_TAG:-dev}"
+    volumes:
+      - bronze-staging:/app/data/raw
+      - clean-data:/app/clean
+      - model-artifacts:/models
+    depends_on:
+      bronze:
+        condition: service_completed_successfully
+    restart: "no"
+
+  gold:
+    image: "gridsense-gold:${IMAGE_TAG:-dev}"
+    build:
+      context: ../..
+      dockerfile: gridsense/infra/medallion/gold/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      CLEAN_DIR: /app/clean
+    volumes:
+      - clean-data:/app/clean:ro
+    depends_on:
+      silver:
+        condition: service_completed_successfully
+    restart: "no"
+
+  anomaly-api:
+    profiles: [apps]
+    image: "gridsense-anomaly:${IMAGE_TAG:-dev}"
+    build:
+      context: ../services/anomaly
+      dockerfile: Dockerfile
+    environment:
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      DATA_RAW: /app/data/raw
+      CLEAN_DIR: /app/clean
+      MODEL_DIR: /app/models
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+    ports:
+      - "8001:8000"
+    volumes:
+      - bronze-staging:/app/data/raw:ro
+      - clean-data:/app/clean:ro
+      - model-artifacts:/app/models:ro
+    depends_on:
+      gold:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  console:
+    profiles: [apps]
+    image: "gridsense-console:${IMAGE_TAG:-dev}"
+    build:
+      context: ../console
+      dockerfile: Dockerfile
+    ports:
+      - "5173:8080"
+    depends_on:
+      anomaly-api:
+        condition: service_started
+    restart: unless-stopped
+
+  platform-api:
+    profiles: [apps]
+    image: "gridsense-platform:${IMAGE_TAG:-dev}"
+    build:
+      context: ../services/platform
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      PLATFORM_USERS_JSON: ${PLATFORM_USERS_JSON:-}
+      MODEL_DIR: /models
+    volumes:
+      - model-artifacts:/models:ro
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  forecast-api:
+    profiles: [apps]
+    image: "${FORECAST_IMAGE:-gridsense-forecast:dev}"
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+    ports:
+      - "8002:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  knowledge-api:
+    profiles: [apps]
+    image: "${KNOWLEDGE_IMAGE:-gridsense-knowledge:dev}"
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "8003:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  agent-api:
+    profiles: [apps]
+    image: "${AGENT_IMAGE:-gridsense-agent:dev}"
+    environment:
+      DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
+      LLM_API_KEY: ${LLM_API_KEY:-}
+    ports:
+      - "8004:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  azurite-data:
+  clean-data:
+  model-artifacts:
+  bronze-staging:

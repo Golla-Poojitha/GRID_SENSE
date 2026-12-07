@@ -1,0 +1,36 @@
+name: Raw data duplicate check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "gridsense_starter/gridsense/data/raw/**"
+
+permissions:
+  contents: read
+
+jobs:
+  duplicate-check:
+    name: Reject byte-identical raw uploads
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out pull request and base history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check changed raw files against existing uploads
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          python gridsense_starter/gridsense/services/platform/scripts/check_duplicate_raw_files.py
+          --repo .
+          --raw-dir gridsense_starter/gridsense/data/raw
+          --base "$BASE_SHA"
+          --head "$HEAD_SHA"
