@@ -29,3 +29,16 @@ Read this file before changing anything under `services/platform/`. It adds Plat
 - Add or update a decision record for platform choices and a runbook for operational behavior.
 - Preserve endpoint behavior in `contracts/api/platform.yaml`; every response follows the shared error envelope and request-ID conventions.
 - Do not claim a workflow is operational if it invokes a missing command, relies on an unapproved metric, or cannot preserve/restore the current champion.
+
+## Platform API implementation notes
+
+The current `services/platform/app/` is a FastAPI starter implementation of `contracts/api/platform.yaml`. Keep the contract authoritative and retain the shared `{code, message, request_id}` error envelope and `X-Request-ID` response header.
+
+- Login accounts are configured through `PLATFORM_USERS_JSON` in the ignored local `.env` or deployment secret store. The JSON object maps usernames to `{ "password": "...", "role": "..." }`; allowed roles are `operator`, `engineer`, `planner` and `admin`. Local demo accounts are for development only. Do not put credentials in `.env.example`, docs, source, or workflow logs.
+- Authentication issues HS256 JWTs with `sub`, `role` and `exp` claims. `JWT_SECRET` must be at least 32 characters. Missing or invalid auth configuration fails closed; do not add anonymous fallback access to protected routes.
+- `/api/v1/auth/me` accepts any valid configured role. `/api/v1/platform/pipeline-status`, `/api/v1/platform/drift` and `/api/v1/platform/models` require `admin`, as specified by the API contract. Preserve 401 for missing/invalid credentials and 403 for a valid token with an insufficient role.
+- `/health`, `/ready` and `/model-info` are public. Readiness checks PostgreSQL; database-backed endpoints should report service-unavailable errors when PostgreSQL is unavailable, not fabricate successful data.
+- Pipeline status reads the shared PostgreSQL medallion tables. The model list reports the latest Silver candidate and the existing `champion.txt` pointer. This API does not train or promote models and must not move the champion pointer.
+- Drift currently returns an empty `items` list because no approved detector or threshold is integrated. Keep it empty until the model owner supplies a validated detector, reference window and alert threshold; never fabricate PSI or other drift measurements.
+- `infra/compose.yaml` builds `platform-api` from this directory, exposes port 8000, waits for healthy PostgreSQL and mounts model artifacts read-only. For local development, from `gridsense_starter/gridsense`, use `docker compose --env-file .env -f infra/compose.yaml up --build -d platform-api`. The service belongs to the `apps` profile, but targeting it explicitly starts it without starting the other application images.
+- Keep the API image non-root with a health check. When changing auth or role dependencies, verify public health/readiness, 401 without a token, 403 for a non-admin on an admin route, and successful access for an admin; these checks do not replace contract-level integration tests.
