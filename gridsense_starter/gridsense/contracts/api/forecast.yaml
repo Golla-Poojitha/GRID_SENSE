@@ -46,6 +46,13 @@ paths:
         schema:
           type: integer
         description: ''
+      - name: history_window
+        in: query
+        required: false
+        schema:
+          type: string
+          enum: [7d, 14d, 30d, 90d, all]
+        description: Observed history range for the additive actuals series; defaults to the requested horizon.
   /api/v1/forecast/summary:
     get:
       summary: Tomorrow's peak and energy for all feeders
@@ -158,21 +165,7 @@ components:
             $ref: '#/components/schemas/Point'
         actuals:
           type: array
-          description: Recent observed hourly load for the same duration as the forecast horizon; missing hours are null.
-          items:
-            $ref: '#/components/schemas/ActualPoint'
-    ActualPoint:
-      type: object
-      properties:
-        target_ts:
-          type: string
-          format: date-time
-        actual_kw:
-          type: number
-          nullable: true
-        actuals:
-          type: array
-          description: Recent observed hourly load for the same duration as the forecast horizon; missing hours are null.
+          description: Observed history for history_window, or the forecast horizon when history_window is omitted; missing hours are null.
           items:
             $ref: '#/components/schemas/ActualPoint'
     ActualPoint:

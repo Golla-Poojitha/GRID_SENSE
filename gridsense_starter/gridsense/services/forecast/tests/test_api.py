@@ -84,6 +84,13 @@ def test_forecast_payload_shapes_and_idempotency(client, auth_headers):
     assert all(point["actual_kw"] is not None for point in body["actuals"])
     assert body["actuals"][-1]["target_ts"] < body["points"][0]["target_ts"]
 
+    r_week = client.get("/api/v1/forecast/F01?horizon=12&history_window=7d", headers=auth_headers)
+    assert r_week.status_code == 200
+    assert len(r_week.json()["actuals"]) == 7 * 24
+
+    r_invalid_window = client.get("/api/v1/forecast/F01?history_window=2d", headers=auth_headers)
+    assert r_invalid_window.status_code == 422
+
     r_sum = client.get("/api/v1/forecast/summary", headers=auth_headers)
     assert r_sum.status_code == 200
     assert len(r_sum.json()["items"]) == 2

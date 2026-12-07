@@ -89,6 +89,7 @@ def get_feeder_forecast(
     request: Request,
     feeder_id: Annotated[str, Path(pattern=r"^F\d{2}$")],
     horizon: Annotated[int, Query(ge=1, le=168)] = 24,
+    history_window: Annotated[str | None, Query(pattern=r"^(7d|14d|30d|90d|all)$")] = None,
     _user: dict = Depends(require_role("operator", "planner")),
 ) -> ForecastOut:
     """Return hourly demand forecast for one feeder (plain def for sync/CPU work)."""
@@ -132,15 +133,24 @@ def get_feeder_forecast(
     # beside future predictions. Explicit nulls keep missing hours as visible gaps.
     actuals: list[ActualPoint] = []
     if as_of is not None and clean_load_df is not None and not clean_load_df.empty:
-        history_start = as_of - pd.Timedelta(hours=horizon)
-        history = clean_load_df[
-            (clean_load_df["feeder_id"] == fid)
-            & (clean_load_df["ts_start"] >= history_start)
-            & (clean_load_df["ts_start"] < as_of)
-        ][["ts_start", "load_kw"]].copy()
-        history["ts_start"] = pd.to_datetime(history["ts_start"], utc=True)
+        feeder_history = clean_load_df[clean_load_df["feeder_id"] == fid][["ts_start", "load_kw"]].copy()
+        feeder_history["ts_start"] = pd.to_datetime(feeder_history["ts_start"], utc=True)
+        if history_window is None:
+            history_hours = horizon
+        elif history_window == "all" and not feeder_history.empty:
+            first_actual = feeder_history["ts_start"].min()
+            history_hours = max(1, int((as_of - first_actual) / pd.Timedelta(hours=1)))
+        elif history_window == "all":
+            history_hours = 0
+        else:
+            history_hours = int(history_window.removesuffix("d")) * 24
+        history_start = as_of - pd.Timedelta(hours=history_hours)
+        history = feeder_history[
+            (feeder_history["ts_start"] >= history_start)
+            & (feeder_history["ts_start"] < as_of)
+        ]
         values = history.set_index("ts_start")["load_kw"]
-        for ts in pd.date_range(start=history_start, periods=horizon, freq="h"):
+        for ts in pd.date_range(start=history_start, periods=history_hours, freq="h"):
             value = values.get(ts)
             actuals.append(
                 ActualPoint(

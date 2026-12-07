@@ -148,3 +148,22 @@ To mount the Forecast Explorer panel in Member A's shell:
 - **Route ordering:** `/api/v1/forecast/summary` must stay defined before `/api/v1/forecast/{feeder_id}`.
 - **PyTorch CPU portability:** Always save `state_dict` on CPU and load with `torch.load(..., map_location="cpu", weights_only=False)`.
 - **No future interpolation:** Never use bidirectional `.interpolate()` across the full panel before window splitting (it leaks `t+1` into `t`); keep causal `ffill(limit=2)` on context inputs only.
+
+## 7. Forecast chart actual-history behavior
+
+- The Forecast Explorer's accuracy-window selector controls both the accuracy metric
+  request and the actual-history range shown in the chart. Keep the selected window in
+  the forecast query key so changing it refetches chart data.
+- `horizon` continues to control future forecast points. The Forecast API's additive
+  `history_window` query parameter (`7d`, `14d`, `30d`, `90d`, or `all`) controls the
+  observed history returned in the additive `actuals` array. Callers that omit it keep
+  the backwards-compatible behavior of receiving actual history matching `horizon`.
+- Preserve missing observed hours as null values so the solid Actual line breaks across
+  gaps. Do not zero-fill. Forecast stays dashed; actuals use a solid stroke.
+- The shared `contracts/api/forecast.yaml` addition is documented in
+  `docs/decisions/forecast-actual-history-overlay.md`; affected consumers must review it
+  before merge.
+- Verification for this behavior: the Forecast Explorer UI test confirms window changes
+  issue a new chart query; the Forecast API test checks 7d history length and invalid
+  window rejection. Live checks observed 168, 720, and 15,336 hourly actual slots for
+  7d, 30d, and all respectively, with forecast points remaining at the selected horizon.

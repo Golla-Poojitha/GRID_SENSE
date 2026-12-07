@@ -132,6 +132,25 @@ describe("ForecastExplorer", () => {
     );
   });
 
+  it("reloads the chart history when the accuracy window changes", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/summary")) return Promise.resolve(mockResponse(sampleSummary));
+      if (url.includes("/accuracy")) return Promise.resolve(mockResponse(sampleAccuracy));
+      return Promise.resolve(mockResponse(sampleForecast));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderExplorer();
+    await screen.findByRole("heading", { name: "F01 · Actual vs. Forecast" });
+    await user.selectOptions(screen.getByLabelText("Accuracy window"), "7d");
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([input]) => String(input).includes("history_window=7d"))).toBe(true),
+    );
+  });
+
   it("shows degraded banner with request id on 503", async () => {
     vi.stubGlobal(
       "fetch",

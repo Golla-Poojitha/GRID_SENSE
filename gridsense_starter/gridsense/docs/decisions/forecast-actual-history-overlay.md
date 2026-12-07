@@ -1,10 +1,12 @@
 # Forecast chart observed-history overlay
 
-The Forecast Explorer compares the next `horizon` hours of persisted forecasts with
-the preceding `horizon` hours of observed feeder load. The API returns recent samples
-in an additive `actuals` field so the solid observed line is visible even though future
-forecast timestamps do not yet have actual values. Missing observed hours remain null
-and break the line; they are never filled with zero.
+The Forecast Explorer compares persisted forecasts with observed feeder load. Its
+accuracy-window selector also controls the observed line range through the additive
+`history_window` query parameter (`7d`, `14d`, `30d`, `90d`, or `all`). The API returns
+those samples in an additive `actuals` field so the solid observed line visibly changes
+when the selected window changes. Missing observed hours remain null and break the line;
+they are never filled with zero. Callers that omit `history_window` continue to receive
+an observed window matching the forecast horizon.
 
 Affected consumers to review before merge:
 

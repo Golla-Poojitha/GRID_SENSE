@@ -12,13 +12,17 @@ export function useForecastSummary() {
   });
 }
 
-export function useFeederForecast(feederId: string, horizon: number) {
+export function useFeederForecast(feederId: string, horizon: number, historyWindow?: string) {
   return useQuery<ForecastOut, ApiError>({
-    queryKey: ["forecast", feederId, horizon],
-    queryFn: () =>
-      apiGet<ForecastOut>(
-        `/api/v1/forecast/${encodeURIComponent(feederId)}?horizon=${encodeURIComponent(String(horizon))}`,
-      ),
+    queryKey: ["forecast", feederId, horizon, historyWindow ?? null],
+    queryFn: () => {
+      const historyParam = historyWindow
+        ? `&history_window=${encodeURIComponent(historyWindow)}`
+        : "";
+      return apiGet<ForecastOut>(
+        `/api/v1/forecast/${encodeURIComponent(feederId)}?horizon=${encodeURIComponent(String(horizon))}${historyParam}`,
+      );
+    },
     enabled: Boolean(feederId),
     staleTime: FIVE_MINUTES_MS,
   });

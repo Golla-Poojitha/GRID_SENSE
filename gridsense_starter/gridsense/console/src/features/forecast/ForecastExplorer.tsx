@@ -24,7 +24,7 @@ export default function ForecastExplorer() {
   const windowStr = WINDOWS.includes(windowParam as (typeof WINDOWS)[number]) ? windowParam : "30d";
 
   const summaryQuery = useForecastSummary();
-  const forecastQuery = useFeederForecast(selectedFeeder, horizon);
+  const forecastQuery = useFeederForecast(selectedFeeder, horizon, windowStr);
   const accuracyQuery = useFeederAccuracy(selectedFeeder, windowStr);
 
   const selectedSummary = useMemo(
