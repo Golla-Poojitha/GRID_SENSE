@@ -1,12 +1,18 @@
 # Integration tests
 
-Owned by the Platform squad, with scenarios contributed by everyone. These run against the full Compose stack.
+These tests target a running Compose stack; they do not start or delete containers themselves. The medallion tests verify the Bronze manifest, retry-safe Silver records, candidate-only training, and versioned Gold outputs. The RAG tests exercise the Knowledge API through its documented `/api/v1/ask` endpoint.
 
-Scenarios the system must pass:
-1. Raw data is loaded, cleaned and appears in the Forecast Explorer.
-2. An inspection outcome entered in the Anomaly Inbox becomes a stored label.
-3. A knowledge question returns a cited answer. An out-of-scope question is refused.
-4. A complaint is triaged, approved by a named user, and a ticket exists with an audit record.
-5. With one service stopped, the console and the agent show degraded behaviour instead of failing.
+From the repository root, with the stack running and the API token set in the current PowerShell session:
 
-Also here: contract tests that check each service against its file in `contracts/api/`.
+```powershell
+cd gridsense_starter\gridsense
+python -m pip install -r tests\integration\requirements.txt
+$env:DATABASE_URL = "postgresql://gridsense:<url-encoded-password>@localhost:5432/gridsense"
+$env:AZURE_STORAGE_CONNECTION_STRING = "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+$env:BLOB_CONTAINER = "gridsense-bronze"
+$env:KNOWLEDGE_API_URL = "http://localhost:8003"
+$env:INTEGRATION_BEARER_TOKEN = "<test-token>"
+python -m pytest tests\integration -q
+```
+
+Do not put a live token or production password in this file or in source control. The RAG checks are black-box contract tests: the Knowledge squad must make the service satisfy them as its implementation lands.
