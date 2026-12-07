@@ -21,6 +21,8 @@ The Anomaly Intelligence squad owns `services/anomaly/` and `services/platform/p
 - Own authentication, gateway, Compose, migrations, CI/CD, monitoring and the platform console panel.
 - Use decision records for platform choices and model lifecycle gates.
 
+The current FastAPI stub implements the Platform contract with HS256 JWT login. Store login accounts as a JSON object in the ignored `.env` variable `PLATFORM_USERS_JSON`, for example `{"admin":{"password":"<local-password>","role":"admin"},"operator":{"password":"<local-password>","role":"operator"}}`. Use a unique local `JWT_SECRET` of at least 32 characters. `/api/v1/platform/pipeline-status`, `/drift` and `/models` require `admin`; `/api/v1/auth/me` accepts any configured role. Health and readiness endpoints are public. The drift response is empty until an approved detector is integrated.
+
 ## Dataset upload and deduplication
 
 GitHub Actions checks newly added raw-data files by SHA-256 against the other files already in `data/raw/`. A matching digest fails the pull request before ingestion, including when a duplicate is uploaded under a different filename. Hash equality is a byte-for-byte check; semantic duplicates with different encodings or row order require a later canonical-data check.

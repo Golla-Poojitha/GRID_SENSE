@@ -123,15 +123,23 @@ services:
 
   platform-api:
     profiles: [apps]
-    image: "${PLATFORM_IMAGE:-gridsense-platform:dev}"
+    image: "gridsense-platform:${IMAGE_TAG:-dev}"
+    build:
+      context: ../services/platform
+      dockerfile: Dockerfile
     environment:
       DATABASE_URL: postgresql://gridsense:${DB_PASSWORD:?Set DB_PASSWORD in the root .env file}@postgres:5432/gridsense
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the root .env file}
+      PLATFORM_USERS_JSON: ${PLATFORM_USERS_JSON:-}
+      MODEL_DIR: /models
+    volumes:
+      - model-artifacts:/models:ro
     ports:
       - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
+    restart: unless-stopped
 
   forecast-api:
     profiles: [apps]

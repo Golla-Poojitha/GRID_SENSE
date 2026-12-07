@@ -38,7 +38,7 @@ docs/               brief, templates for decisions, model cards, runbooks
 - Every squad documents its decisions (templates in `docs/`).
 
 ## What is deliberately not provided
-Forecast, Knowledge, Agent and Platform API images are still supplied by their owning squads. The Platform Compose stack and the Anomaly API/console images are available in this starter.
+Forecast, Knowledge and Agent API images are still supplied by their owning squads. This starter includes the Platform API stub and Docker build, as well as the Anomaly API/console images.
 
 ## Start the project (Windows PowerShell)
 
@@ -63,7 +63,15 @@ docker compose --env-file .env -f infra/compose.yaml ps --all
 docker compose --env-file .env -f infra/compose.yaml logs --tail 50 bronze silver gold
 ```
 
-To start the application profile after all squads have built their tagged images and a champion model has been approved:
+To start only the Platform API after the database is ready, configure `PLATFORM_USERS_JSON` in `.env` with local accounts, such as `{"admin":{"password":"your-local-password","role":"admin"},"operator":{"password":"another-local-password","role":"operator"}}`, then run:
+
+```powershell
+docker compose --env-file .env -f infra/compose.yaml up --build -d platform-api
+```
+
+Open `http://127.0.0.1:8000/docs`. Login with `POST /api/v1/auth/login` to receive an HS256 Bearer token. The pipeline status, drift and models endpoints require the `admin` role. Health, readiness and model-info endpoints are public. Drift returns an empty list until a validated detector is integrated.
+
+To start the full application profile after all squads have built their images and a champion model has been approved:
 
 ```powershell
 docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d

@@ -63,3 +63,13 @@ docker compose --env-file ..\.env -f compose.yaml up --build
 ```
 
 For a detached start use `docker compose --env-file ..\.env -f compose.yaml up --build -d`. Check batch status and logs with `docker compose --env-file ..\.env -f compose.yaml ps --all` and `docker compose --env-file ..\.env -f compose.yaml logs --tail 50 bronze silver gold`. The local Azurite connection string and optional application image profile are documented in the [infra README](gridsense_starter/gridsense/infra/README.md). Stop the stack with `docker compose --env-file ..\.env -f compose.yaml down`; `down -v` also deletes local database, Blob and model data.
+
+### Start the Platform FastAPI stub
+
+After the medallion stack has initialized PostgreSQL, start the Platform API image from `gridsense_starter\gridsense\infra`:
+
+```powershell
+docker compose --env-file ..\.env -f compose.yaml up --build -d platform-api
+```
+
+Set `PLATFORM_USERS_JSON` in the ignored local `.env` to a JSON object of users and roles (for example, `{"admin":{"password":"your-local-password","role":"admin"},"operator":{"password":"another-local-password","role":"operator"}}`). Use a unique `JWT_SECRET` of at least 32 characters. Login at `POST http://127.0.0.1:8000/api/v1/auth/login`; API docs are at `http://127.0.0.1:8000/docs`. The pipeline status, drift and models routes require an `admin` Bearer token. Other configured roles can call `GET /api/v1/auth/me`. Drift currently returns an empty list until a detector is integrated.
