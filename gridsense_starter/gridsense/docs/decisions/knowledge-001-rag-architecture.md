@@ -13,7 +13,7 @@ The Knowledge service must answer operator and field-engineer questions from nin
 3. **Structure-aware chunking + FAISS (`IndexFlatIP`) + BM25 (`rank_bm25`) + RRF ($k=60$) + Cross-Encoder reranker (`ms-marco-MiniLM-L-6-v2`)**, behind a repository interface (`HybridIndexStore`).
 
 ## Decision
-We chose **Option 3** with local `BAAI/bge-small-en-v1.5` L2-normalized embeddings, `400`-token cap (`50`-token overlap) structure-aware chunking, GroqCloud (`llama-3.3-70b-versatile`) for grounded JSON generation (with a clearly labelled deterministic stub for offline CI), and a deterministic post-generation citation/grounding verification gate.
+We chose **Option 3** with local `BAAI/bge-small-en-v1.5` L2-normalized embeddings, `400`-token cap (`50`-token overlap) structure-aware chunking, GroqCloud (`openai/gpt-oss-20b`) for grounded JSON generation (with a clearly labelled deterministic stub for offline CI), and a deterministic post-generation citation/grounding verification gate.
 
 Measured on our 45-question evaluation set (`services/knowledge/eval/questions_45.jsonl`):
 - **Chunking (200 / 400 / 800 tokens):** Because splitting respects numbered section headings first and SOP sections are concise (<120 tokens), all three caps yield 41 atomic section chunks (Hit@3 = 1.00, MRR = 0.9595). We keep 400/50 so longer future regulatory PDFs split safely without diluting embeddings.

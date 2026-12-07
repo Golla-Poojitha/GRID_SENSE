@@ -12,7 +12,7 @@
 ## Method
 - **Chunking:** Structure-aware split by numbered section headings with a 400-token cap and 50-token overlap (41 chunks across 9 documents).
 - **Retrieval:** Hybrid dense (`BAAI/bge-small-en-v1.5`, L2-normalized, FAISS `IndexFlatIP`) + lexical (`BM25Okapi`) fused via RRF ($k=60$), reranked with `cross-encoder/ms-marco-MiniLM-L-6-v2`. Superseded documents are excluded before retrieval by default.
-- **Generation & Verification:** GroqCloud (`llama-3.3-70b-versatile`, `temperature=0.0`) instructed via XML-delimited `<untrusted_evidence>` blocks, followed by a deterministic Python verification gate checking citation existence, lifecycle status, secret-leakage patterns, and lexical grounding.
+- **Generation & Verification:** GroqCloud (`openai/gpt-oss-20b`, `temperature=0.0`) instructed via XML-delimited `<untrusted_evidence>` blocks, followed by a deterministic Python verification gate checking citation existence, lifecycle status, secret-leakage patterns, and lexical grounding.
 
 ## Evaluation
 Measured on `services/knowledge/eval/questions_45.jsonl` (37 answerable across exact-clause, paraphrase, multi-hop, and superseded-trap buckets; 8 unanswerable across out-of-corpus and prompt-injection buckets):

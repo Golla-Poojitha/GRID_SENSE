@@ -11,7 +11,7 @@ Grounded retrieval-augmented generation service over GridSense operating procedu
   - Enforces a retrieval confidence threshold (short-circuits to refusal when evidence is weak).
   - Wraps user question and retrieved passages in XML untrusted-data delimiters.
   - Deterministically verifies every citation resolves to a retrieved current passage and lexically supports the answer before returning or streaming via SSE.
-- **LLM Abstraction (`app/services/llm_client.py`):** OpenAI-compatible client configured for **GroqCloud** (`llama-3.3-70b-versatile`) with explicit timeouts, plus a clearly labelled `DeterministicStubLLMClient` for offline CI tests.
+- **LLM Abstraction (`app/services/llm_client.py`):** OpenAI-compatible client configured for **GroqCloud** (`openai/gpt-oss-20b`) with explicit timeouts and 429 backoff, plus a clearly labelled `DeterministicStubLLMClient` for offline CI tests.
 
 ## Quickstart (Windows PowerShell, from `services/knowledge`)
 
@@ -29,7 +29,7 @@ python scripts/make_dev_token.py --role engineer              # local dev JWT (r
 - `LLM_PROVIDER` — `groq` (default) or `stub`
 - `LLM_API_KEY` — GroqCloud API key (`gsk_...`)
 - `LLM_BASE_URL` — `https://api.groq.com/openai/v1`
-- `LLM_MODEL` — `llama-3.3-70b-versatile`
+- `LLM_MODEL` — `openai/gpt-oss-20b`
 - `EMBEDDING_MODEL` — `BAAI/bge-small-en-v1.5`
 - `RERANKER_MODEL` — `cross-encoder/ms-marco-MiniLM-L-6-v2`
 - `USE_RERANKER` — `true` (default) or `false`

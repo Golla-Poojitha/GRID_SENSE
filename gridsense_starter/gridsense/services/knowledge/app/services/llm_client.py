@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -67,11 +68,18 @@ class OpenAICompatibleLLMClient:
             "Content-Type": "application/json",
         }
         with httpx.Client(timeout=self.timeout) as client:
-            resp = client.post(
-                f"{self.base_url}/chat/completions",
-                headers=headers,
-                json=payload,
-            )
+            resp = None
+            for attempt in range(3):
+                resp = client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code != 429 or attempt == 2:
+                    break
+                retry_after = float(resp.headers.get("retry-after", 2 * (attempt + 1)))
+                time.sleep(min(retry_after, 6.0))
+            assert resp is not None
             resp.raise_for_status()
             data = resp.json()
 
