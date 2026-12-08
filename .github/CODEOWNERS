@@ -1,0 +1,24 @@
+# GridSense monorepo ownership (Brief Section 9.2 / Playbook Section 3)
+# Shared contracts require review from every consuming squad.
+gridsense_starter/gridsense/contracts/ @Golla-Poojitha
+
+# Platform & Infrastructure (Member A)
+gridsense_starter/gridsense/services/platform/ @Golla-Poojitha
+gridsense_starter/gridsense/infra/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/app/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/api/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/features/platform/ @Golla-Poojitha
+
+# Anomaly Intelligence & Data Pipeline (Member B)
+gridsense_starter/gridsense/services/anomaly/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/features/anomalies/ @Golla-Poojitha
+
+# Forecasting DL (Member C)
+gridsense_starter/gridsense/services/forecast/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/features/forecast/ @Golla-Poojitha
+
+# Knowledge RAG & Operations Agent (Member D)
+gridsense_starter/gridsense/services/knowledge/ @Golla-Poojitha
+gridsense_starter/gridsense/services/agent/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/features/knowledge/ @Golla-Poojitha
+gridsense_starter/gridsense/console/src/features/operations/ @Golla-Poojitha

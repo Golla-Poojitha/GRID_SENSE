@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Response
+from app.core.logging import render_prometheus_metrics
 from app.schemas.anomaly import Health, ModelInfo
 
 router = APIRouter(tags=["service health"])
@@ -27,3 +28,13 @@ def model_info(request: Request):
     info["run_id"] = str(request.app.state.scores.run_id.iloc[0])
     info["scored_at"] = request.app.state.scores.scored_at.iloc[0]
     return info
+
+
+@router.get("/metrics", include_in_schema=False)
+def metrics(request: Request) -> Response:
+    info = getattr(request.app.state, "model_info", None) or {}
+    version = str(info.get("model_version", info.get("version", "none")))
+    return Response(
+        content=render_prometheus_metrics(model_version=version),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )

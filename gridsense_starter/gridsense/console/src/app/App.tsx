@@ -5,9 +5,11 @@ import AnomalyInbox from "../features/anomalies/AnomalyInbox";
 import ForecastExplorer from "../features/forecast/ForecastExplorer";
 import KnowledgeAssistant from "../features/knowledge/KnowledgeAssistant";
 import OperationsConsole from "../features/operations/OperationsConsole";
+import PlatformHealth from "../features/platform/PlatformHealth";
 import UnifiedOperations from "../features/platform/UnifiedOperations";
 import UserRoleAdmin from "../features/platform/UserRoleAdmin";
 import PlatformDataAdmin from "../features/platform/PlatformDataAdmin";
+import ErrorBoundary from "./ErrorBoundary";
 
 const TOKEN_KEY = "gridsense.access_token";
 type User = { username: string; role: string; role_name: string; permissions: string[] };
@@ -124,21 +126,25 @@ export default function App() {
           <NavLink to="/anomalies">Anomalies</NavLink>
           {canUseOperations && <NavLink to="/operations">Operations</NavLink>}
           {canAskKnowledge && <NavLink to="/knowledge">Knowledge</NavLink>}
+          <NavLink to="/platform">Platform Health</NavLink>
           {canManageUsers && <NavLink to="/admin/users">Users &amp; roles</NavLink>}
           {canManageRawData && <NavLink to="/admin/data">Data &amp; models</NavLink>}
         </nav>
         <LoginControls />
       </header>
-      <Routes>
-        <Route path="/overview" element={<UnifiedOperations />} />
-        <Route path="/forecast" element={<ForecastExplorer />} />
-        <Route path="/anomalies" element={<AnomalyInbox />} />
-        <Route path="/operations" element={canUseOperations ? <OperationsConsole /> : <Navigate to="/overview" replace />} />
-        <Route path="/knowledge" element={canAskKnowledge ? <KnowledgeAssistant /> : <Navigate to="/overview" replace />} />
-        <Route path="/admin/users" element={canManageUsers ? <UserRoleAdmin /> : <Navigate to="/overview" replace />} />
-        <Route path="/admin/data" element={canManageRawData ? <PlatformDataAdmin /> : <Navigate to="/overview" replace />} />
-        <Route path="*" element={<Navigate to="/overview" replace />} />
-      </Routes>
+      <ErrorBoundary>
+        <Routes>
+          <Route path="/overview" element={<UnifiedOperations />} />
+          <Route path="/forecast" element={<ForecastExplorer />} />
+          <Route path="/anomalies" element={<AnomalyInbox />} />
+          <Route path="/operations" element={canUseOperations ? <OperationsConsole /> : <Navigate to="/overview" replace />} />
+          <Route path="/knowledge" element={canAskKnowledge ? <KnowledgeAssistant /> : <Navigate to="/overview" replace />} />
+          <Route path="/platform" element={<PlatformHealth />} />
+          <Route path="/admin/users" element={canManageUsers ? <UserRoleAdmin /> : <Navigate to="/overview" replace />} />
+          <Route path="/admin/data" element={canManageRawData ? <PlatformDataAdmin /> : <Navigate to="/overview" replace />} />
+          <Route path="*" element={<Navigate to="/overview" replace />} />
+        </Routes>
+      </ErrorBoundary>
     </div>
   </TokenContext.Provider>;
 }

@@ -10,7 +10,19 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: [platform-api:8000]
+  - job_name: gridsense-anomaly
+    metrics_path: /metrics
+    static_configs:
+      - targets: [anomaly-api:8000]
   - job_name: gridsense-forecast
     metrics_path: /metrics
     static_configs:
       - targets: [forecast-api:8000]
+  - job_name: gridsense-knowledge
+    metrics_path: /metrics
+    static_configs:
+      - targets: [knowledge-api:8000]
+  - job_name: gridsense-agent
+    metrics_path: /metrics
+    static_configs:
+      - targets: [agent-api:8000]

@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { setApiToken } from "../../api/client";
 
@@ -18,6 +18,10 @@ function renderApp() {
 }
 
 describe("Platform auth shell", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     window.sessionStorage.clear();
     setApiToken(null);
@@ -25,11 +29,24 @@ describe("Platform auth shell", () => {
       const url = String(input);
       if (url.endsWith("/api/v1/auth/register")) return json({ access_token: accessToken, token_type: "bearer", expires_in: 3600, role: "operator", role_name: "operator" }, 201);
       if (url.endsWith("/api/v1/auth/me")) return json(currentUser);
+      if (url.endsWith("/ready")) return json({ status: "ready", database: "available" });
+      if (url.includes("/api/v1/runs")) return json({ items: [{ run_id: "run-1", status: "pending_approval" }] });
       if (url.includes("/api/v1/anomalies") || url.includes("/api/v1/forecast")) {
         return json({ code: "service_not_ready", message: "Missing dependency: champion model", request_id: "test-request" }, 503);
       }
       return json({});
     }));
+  });
+
+  it("exposes Platform Health navigation and shows approval queue and system health on Overview", async () => {
+    renderApp();
+    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Forecast" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Anomalies" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Platform Health" })).toBeInTheDocument();
+
+    expect(await screen.findByText("Runs awaiting approval")).toBeInTheDocument();
+    expect(await screen.findByText("System health")).toBeInTheDocument();
   });
 
   it("signs up an operator and restores the JWT session after a remount", async () => {
