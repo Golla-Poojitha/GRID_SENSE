@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiGet, apiPost, type ApiError } from "../../api/client";
-import type { Answer, DocCreateInput, DocItem, DocList, StreamEvent } from "./types";
+import { apiDelete, apiGet, apiPost, type ApiError } from "../../api/client";
+import type { Answer, ChatExchange, ChatHistory, DocCreateInput, DocItem, DocList, ModelReport, SkillCatalog, StreamEvent } from "./types";
 
 const TOKEN_KEY = "gridsense.access_token";
 
@@ -13,6 +13,30 @@ export function askKnowledge(
 
 export function fetchDocuments(): Promise<DocList> {
   return apiGet<DocList>("/api/v1/documents");
+}
+
+export function fetchSkills(): Promise<SkillCatalog> {
+  return apiGet<SkillCatalog>("/api/v1/skills");
+}
+
+export function fetchModelReport(): Promise<ModelReport> {
+  return apiGet<ModelReport>("/api/v1/reports/models");
+}
+
+export function fetchChatHistory(): Promise<ChatHistory> {
+  return apiGet<ChatHistory>("/api/v1/chat/history");
+}
+
+export function sendChatMessage(message: string): Promise<ChatExchange> {
+  return apiPost<ChatExchange>("/api/v1/chat", { message });
+}
+
+export function saveSkillExchange(skill_id: string, user_message: string, assistant_message: string): Promise<ChatExchange> {
+  return apiPost<ChatExchange>("/api/v1/chat/events", { skill_id, user_message, assistant_message });
+}
+
+export function deleteChatHistory(): Promise<void> {
+  return apiDelete<void>("/api/v1/chat/history");
 }
 
 export function ingestDocument(payload: DocCreateInput): Promise<DocItem> {

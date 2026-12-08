@@ -6,12 +6,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app.api.v1.ask import router as ask_router
+from app.api.v1.chat import router as chat_router
 from app.api.v1.documents import router as documents_router
 from app.api.v1.health import router as health_router
 from app.core import config
 from app.core.errors import register_error_handlers
 from app.core.logging import RequestContextMiddleware
 from app.repositories.embedder import build_embedder, build_reranker
+from app.repositories.chat_store import ChatStore
 from app.repositories.index_store import HybridIndexStore
 from app.services.llm_client import build_llm_client
 
@@ -40,10 +42,12 @@ async def lifespan(app: FastAPI):
     app.state.reranker = reranker
     app.state.llm_client = llm_client
     app.state.index_store = store
+    app.state.chat_store = ChatStore(config.CHAT_DB_PATH)
     try:
         yield
     finally:
         app.state.index_store = None
+        app.state.chat_store = None
         app.state.reranker = None
         app.state.embedder = None
         app.state.llm_client = None
@@ -61,6 +65,7 @@ def create_app() -> FastAPI:
 
     app.include_router(health_router)
     app.include_router(ask_router, prefix="/api/v1")
+    app.include_router(chat_router, prefix="/api/v1")
     app.include_router(documents_router, prefix="/api/v1")
     return app
 

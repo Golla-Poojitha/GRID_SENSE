@@ -6,10 +6,12 @@
 .operations-asof { min-width: 225px; display: grid; gap: 5px; padding: 14px 16px; border: 1px solid #dbe4e8; border-radius: 13px; background: #fff; }
 .operations-asof span, .operations-asof small { color: #60717d; font-size: 12px; }
 .operations-asof strong { font-size: 14px; }
-.operations-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.operations-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
 .operations-card { min-height: 205px; display: flex; flex-direction: column; align-items: flex-start; padding: 22px; border: 1px solid #dbe4e8; border-radius: 16px; background: #fff; box-shadow: 0 8px 24px #243e5010; }
 .operations-card-forecast { border-top: 4px solid #237b91; }
 .operations-card-anomaly { border-top: 4px solid #d5913c; }
+.operations-card-operations { border-top: 4px solid #b54534; }
+.operations-card-health { border-top: 4px solid #138372; }
 .operations-card > span { color: #526775; font-size: 13px; font-weight: 650; }
 .operations-card > strong { margin: 14px 0 4px; font-size: 31px; letter-spacing: -.03em; }
 .operations-card > small { color: #647681; }
@@ -56,7 +58,44 @@
 .identity-message, .identity-error { padding: 10px 13px; border-radius: 8px; }
 .identity-message { color: #155c3b; background: #eaf7ef; }
 .identity-error { color: #8f2f25; background: #fff2ef; }
-@media (max-width: 760px) { .identity-admin { padding: 22px 14px 36px; } .identity-columns, .identity-lists { grid-template-columns: 1fr; } }
+.platform-health { max-width: 1440px; margin: 0 auto; padding: 34px 32px 48px; color: #162532; }
+.platform-status-pill { min-width: 220px; display: grid; gap: 4px; padding: 14px 16px; border: 1px solid #dbe4e8; border-radius: 13px; background: #fff; }
+.platform-status-pill span, .platform-status-pill small { color: #60717d; font-size: 12px; }
+.platform-status-pill strong { font-size: 16px; }
+.status-ok { color: #155c3b; }
+.status-degraded { color: #9a432b; }
+.platform-degraded-banner { margin-bottom: 20px; padding: 12px 16px; border: 1px solid #f0c2b8; border-radius: 10px; background: #fff3f0; color: #8f2f25; font-size: 13px; }
+.platform-summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+.platform-kpi { display: flex; flex-direction: column; gap: 6px; padding: 18px; border: 1px solid #dbe4e8; border-radius: 14px; background: #fff; }
+.platform-kpi span { color: #526775; font-size: 12px; font-weight: 700; }
+.platform-kpi strong { font-size: 28px; letter-spacing: -.03em; }
+.platform-kpi small { color: #60717d; font-size: 12px; }
+.platform-section { margin-bottom: 22px; padding: 20px; border: 1px solid #dbe4e8; border-radius: 14px; background: #fff; }
+.platform-section h2 { margin: 0 0 14px; font-size: 19px; }
+.platform-section-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.platform-section-header h2 { margin: 0; }
+.platform-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.platform-table-wrap { overflow-x: auto; }
+.platform-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.platform-table th, .platform-table td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #edf1f3; }
+.platform-table th { color: #526775; font-size: 12px; font-weight: 700; }
+.platform-badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.platform-badge-ok { color: #155c3b; background: #eaf7ef; }
+.platform-badge-warn { color: #8a5300; background: #fff6e0; }
+.platform-badge-danger { color: #8f2f25; background: #fff0ed; }
+.platform-state { margin: 0; padding: 14px 16px; border-radius: 10px; background: #f7f9fa; color: #526775; font-size: 13px; }
+.platform-state-error { background: #fff3f0; color: #8f2f25; border: 1px solid #f0c2b8; display: grid; gap: 4px; }
+.platform-state-error p { margin: 0; }
+.platform-boundary { max-width: 720px; margin: 48px auto; padding: 0 20px; }
+.platform-boundary-card { padding: 28px; border: 1px solid #f0c2b8; border-radius: 16px; background: #fff; display: grid; gap: 10px; justify-items: start; }
+.platform-boundary-card h1 { margin: 0; font-size: 24px; }
+.platform-boundary-card p { margin: 0; color: #526775; }
+.platform-button { border: 0; border-radius: 8px; padding: 10px 16px; background: #126b78; color: #fff; font-weight: 700; cursor: pointer; }
+@media (max-width: 1100px) {
+  .operations-metrics, .platform-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .platform-two-col { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) { .identity-admin, .platform-health { padding: 22px 14px 36px; } .identity-columns, .identity-lists, .platform-summary-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
   .operations-overview { padding: 22px 14px 32px; }
   .operations-heading { align-items: flex-start; flex-direction: column; }

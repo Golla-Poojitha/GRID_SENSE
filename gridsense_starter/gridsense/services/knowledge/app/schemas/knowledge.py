@@ -65,6 +65,8 @@ class DocIn(BaseModel):
     status: str = Field(default="current", pattern="^(current|superseded)$")
     source_path: str | None = Field(default=None, max_length=500)
     content_base64: str | None = Field(default=None)
+    csv_base64: str | None = Field(default=None)
+    csv_filename: str | None = Field(default=None, max_length=200)
     text: str | None = Field(default=None, max_length=200_000)
 
 

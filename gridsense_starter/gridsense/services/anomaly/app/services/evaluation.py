@@ -86,8 +86,42 @@ def evaluate() -> pd.DataFrame:
     return table
 
 
+def log_evaluation_to_mlflow(result: pd.DataFrame, experiment: str = "gridsense-anomaly") -> None:
+    """Log each evaluated model/blend comparison to MLflow when MLFLOW_TRACKING_URI is set."""
+    import os
+
+    uri = os.getenv("MLFLOW_TRACKING_URI", "").strip()
+    if not uri:
+        return
+    try:
+        import mlflow
+    except ImportError:
+        return
+
+    mlflow.set_tracking_uri(uri)
+    mlflow.set_experiment(experiment)
+    k = config.INSPECTION_CAPACITY
+    for _, row in result.iterrows():
+        method = str(row["method"])
+        with mlflow.start_run(run_name=method):
+            mlflow.log_params({
+                "method": method,
+                "test_from": TEST_FROM,
+                "inspection_capacity_k": k,
+                "weights": str(WEIGHT_OPTIONS.get(method, {})),
+            })
+            metrics = {}
+            for col in (f"recall@{k}", f"precision@{k}", f"lift@{k}", "pr_auc", "median_rank_of_confirmed"):
+                val = row.get(col)
+                if pd.notna(val):
+                    metrics[col.replace("@", "_at_")] = float(val)
+            if metrics:
+                mlflow.log_metrics(metrics)
+
+
 if __name__ == "__main__":
     pd.set_option("display.width", 200)
     result = evaluate()
+    log_evaluation_to_mlflow(result)
     print(result.attrs["summary"])
     print(result.to_string(index=False))

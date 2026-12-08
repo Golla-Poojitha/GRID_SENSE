@@ -159,7 +159,7 @@ paths:
                 $ref: '#/components/schemas/Error'
   /api/v1/platform/models:
     get:
-      summary: Registered models, champion and challenger versions
+      summary: Registered Anomaly and Forecast models, champion and challenger versions
       description: 'Roles: admin'
       responses:
         '200':

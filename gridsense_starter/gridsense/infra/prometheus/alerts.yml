@@ -17,3 +17,19 @@ groups:
         annotations:
           summary: GridSense Forecast API is unavailable
           description: Check forecast-api logs and its PostgreSQL dependency.
+      - alert: GridSenseAnomalyUnavailable
+        expr: up{job="gridsense-anomaly"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: GridSense Anomaly API is unavailable
+          description: Check anomaly-api logs and clean-data/models volumes.
+      - alert: GridSenseFeatureMajorDrift
+        expr: gridsense_feature_psi >= 0.25
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Major input/score distribution drift detected (PSI >= 0.25)
+          description: Review /api/v1/platform/drift and trigger a gated challenger retrain.

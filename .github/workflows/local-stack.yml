@@ -48,6 +48,66 @@ jobs:
           npm test
           npm run build
 
+  anomaly-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Anomaly test dependencies
+        working-directory: gridsense_starter/gridsense/services/anomaly
+        run: python -m pip install -r requirements-dev.txt
+      - name: Anomaly unit, API, and contract tests
+        working-directory: gridsense_starter/gridsense/services/anomaly
+        run: python -m pytest -q
+
+  forecast-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Forecast test dependencies
+        working-directory: gridsense_starter/gridsense/services/forecast
+        run: python -m pip install -r requirements-dev.txt
+      - name: Forecast unit, API, and contract tests
+        working-directory: gridsense_starter/gridsense/services/forecast
+        run: python -m pytest -q
+
+  knowledge-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Knowledge test dependencies
+        working-directory: gridsense_starter/gridsense/services/knowledge
+        run: python -m pip install -r requirements-dev.txt
+      - name: Knowledge unit, API, and contract tests
+        working-directory: gridsense_starter/gridsense/services/knowledge
+        env:
+          EMBEDDING_BACKEND: hash
+          USE_RERANKER: "false"
+          LLM_PROVIDER: stub
+        run: python -m pytest -q
+
+  agent-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Agent test dependencies
+        working-directory: gridsense_starter/gridsense/services/agent
+        run: python -m pip install -r requirements-dev.txt
+      - name: Agent unit, API, and contract tests
+        working-directory: gridsense_starter/gridsense/services/agent
+        run: python -m pytest -q
+
   compose-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -81,6 +141,9 @@ jobs:
               "AZURE_STORAGE_CONNECTION_STRING": "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;",
               "GRAFANA_ADMIN_USER": "local-admin",
               "GRAFANA_ADMIN_PASSWORD": secrets.token_hex(24),
+              "EMBEDDING_BACKEND": "hash",
+              "USE_RERANKER": "false",
+              "LLM_PROVIDER": "stub",
               "IMAGE_TAG": os.environ["GITHUB_SHA"],
           }
           Path(".env").write_text("\n".join(f"{key}='{value}'" for key, value in lines.items()) + "\n", encoding="utf-8")
@@ -112,7 +175,7 @@ jobs:
           done
           curl --fail http://127.0.0.1:8080/ready
           docker compose --env-file .env -f infra/compose.yaml ps --all
-          for service in platform-api anomaly-api forecast-api; do
+          for service in platform-api anomaly-api forecast-api knowledge-api agent-api; do
             docker compose --env-file .env -f infra/compose.yaml exec -T "$service" python -c '
           import urllib.error, urllib.request
           def status(path):
@@ -141,10 +204,17 @@ jobs:
             current="$(counts)"
             if [ "$pass" = 1 ]; then first="$current"; else test "$first" = "$current"; fi
           done
-      - name: Gateway role and feature integration tests
-        run: python -m pytest -q tests/integration --ignore=tests/integration/test_rag_guardrails.py
+      - name: Gateway role, RAG guardrail, and five-flow E2E integration tests
+        run: |
+          token="$(python -c "import jwt; from dotenv import dotenv_values; s=dotenv_values('.env')['JWT_SECRET']; print(jwt.encode({'sub':'ci-engineer','role':'engineer','exp':4102444800}, s, algorithm='HS256'))")"
+          KNOWLEDGE_API_URL="http://127.0.0.1:8080" INTEGRATION_BEARER_TOKEN="$token" python -m pytest -q tests/integration
       - name: Verify structured degraded dependency behavior
         run: |
+          docker compose --env-file .env -f infra/compose.yaml stop forecast-api
+          op_token="$(python -c "import jwt; from dotenv import dotenv_values; s=dotenv_values('.env')['JWT_SECRET']; print(jwt.encode({'sub':'ci-operator','role':'operator','exp':4102444800}, s, algorithm='HS256'))")"
+          agent_status="$(curl --silent --output /tmp/degraded_triage.json --write-out '%{http_code}' -X POST http://127.0.0.1:8080/api/v1/triage -H "Authorization: Bearer $op_token" -H "Content-Type: application/json" -d '{"text":"No supply in Koramangala","area_text":"Koramangala","channel":"phone"}')"
+          test "$agent_status" = 202
+          docker compose --env-file .env -f infra/compose.yaml start forecast-api
           docker compose --env-file .env -f infra/compose.yaml stop postgres
           status="$(curl --silent --output /tmp/ready.json --write-out '%{http_code}' http://127.0.0.1:8080/ready)"
           test "$status" = 503
