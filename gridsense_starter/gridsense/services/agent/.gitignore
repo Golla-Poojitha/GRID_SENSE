@@ -1,0 +1,3 @@
+agent.db
+*.db
+check_tmp.db
