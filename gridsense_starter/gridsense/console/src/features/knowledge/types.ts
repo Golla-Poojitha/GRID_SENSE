@@ -49,6 +49,10 @@ export type ModelReport = {
   caveat: string;
 };
 
+export type ChatMessage = { id: number; role: "user" | "assistant"; content: string; source: string; created_at: string };
+export type ChatHistory = { messages: ChatMessage[] };
+export type ChatExchange = { messages: ChatMessage[] };
+
 export type DocCreateInput = {
   doc_id?: string;
   title: string;

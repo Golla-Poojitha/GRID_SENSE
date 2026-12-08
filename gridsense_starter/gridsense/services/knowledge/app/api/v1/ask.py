@@ -23,7 +23,7 @@ def _service_get(url: str, token: str) -> dict:
 
 
 @router.get("/reports/models")
-def model_report(request: Request, _user: dict = Depends(require_role("operator"))):
+def model_report(request: Request, _user: dict = Depends(require_role("operator", "admin"))):
     """Compose a report from live forecast and anomaly outputs, preserving both model versions."""
     token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     try:
@@ -45,19 +45,24 @@ def model_report(request: Request, _user: dict = Depends(require_role("operator"
 
 @router.get("/skills")
 def available_skills(_user: dict = Depends(require_role("engineer", "operator", "planner", "admin"))):
-    """Expose assistant capabilities according to the authenticated user's RBAC role."""
-    role = _user["role"]
-    skills = [{"id": "knowledge_qa", "label": "GridSense knowledge Q&A", "mode": "read"}]
-    if role == "operator":
-        skills += [
-            {"id": "forecast_assessment", "label": "Assess forecast", "mode": "read"},
-            {"id": "anomaly_assessment", "label": "Assess anomalies", "mode": "read"},
-            {"id": "operations_triage", "label": "Prepare operations triage", "mode": "approval_required"},
-            {"id": "model_report", "label": "Generate forecast and anomaly report", "mode": "read"},
-        ]
-    if role == "admin":
-        skills += [{"id": "csv_ingestion", "label": "Index CSV data", "mode": "write"}]
-    return {"role": role, "skills": skills}
+    """Expose skills from the signed-in account's effective permissions, including custom roles."""
+    permissions = set(_user.get("permissions", []))
+    candidates = [
+        ("knowledge_qa", "GridSense knowledge Q&A", "read", {"knowledge:ask"}),
+        ("knowledge_documents", "Browse the document corpus", "read", {"knowledge:read"}),
+        ("forecast_assessment", "Assess current forecast", "read", {"forecast:read"}),
+        ("anomaly_assessment", "Assess detected anomalies", "read", {"anomaly:read"}),
+        ("operations_triage", "Prepare operations triage", "approval_required", {"operations:use"}),
+        ("operations_approve", "Review and approve an operations run", "approval_required", {"operations:use", "operations:approve"}),
+        ("model_report", "Generate forecast and anomaly model report", "read", {"forecast:read", "anomaly:read"}),
+        ("csv_ingestion", "Ingest meter CSV and train a challenger", "write", {"rawdata:manage"}),
+    ]
+    skills = [
+        {"id": skill_id, "label": label, "mode": mode}
+        for skill_id, label, mode, required in candidates
+        if required.issubset(permissions)
+    ]
+    return {"role": _user.get("role_name", _user["role"]), "skills": skills}
 
 
 @router.post("/ask", response_model=AnswerOut)

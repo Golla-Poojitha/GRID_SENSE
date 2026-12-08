@@ -7,11 +7,15 @@ info:
 paths:
   /api/v1/skills:
     get:
-      summary: Skills available to the authenticated role
-      description: 'Roles: engineer, operator, planner, admin'
+      summary: Agentic skills available to the authenticated account
+      description: Returns only actions permitted by the caller's effective RBAC permissions, including custom roles. Skills invoke named GridSense APIs; the LLM cannot choose arbitrary tools.
       responses:
         '200':
           description: Role-filtered skill catalog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillCatalog'
         '401':
           description: No or invalid token
         '403':
@@ -19,16 +23,84 @@ paths:
   /api/v1/reports/models:
     get:
       summary: Report using live forecast and anomaly model outputs
-      description: 'Role: operator; forwards caller credentials to model services'
+      description: 'Requires forecast:read and anomaly:read; report includes live outputs and model metadata from both services.'
       responses:
         '200':
           description: Forecast/anomaly report with model metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelReport'
         '401':
           description: No or invalid token
         '403':
           description: Role not allowed
         '503':
           description: One of the model services is unavailable
+  /api/v1/chat:
+    post:
+      summary: Send a chat message and receive a conversational answer
+      description: General questions use Groq when GROQ_API_KEY is configured; GridSense questions use the guarded local knowledge index. User and assistant messages are persisted per account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatQuestion'
+      responses:
+        '200':
+          description: Saved user and assistant messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatExchange'
+        '401':
+          description: No or invalid token
+        '403':
+          description: Knowledge Q&A is not allowed for this account
+  /api/v1/chat/history:
+    get:
+      summary: Get the signed-in user's saved conversation
+      responses:
+        '200':
+          description: Messages owned by the current account
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatHistory'
+        '401':
+          description: No or invalid token
+        '403':
+          description: Agentic chat is not allowed for this account
+    delete:
+      summary: Delete only the signed-in user's saved conversation
+      responses:
+        '204':
+          description: Conversation deleted
+        '401':
+          description: No or invalid token
+        '403':
+          description: Agentic chat is not allowed for this account
+  /api/v1/chat/events:
+    post:
+      summary: Persist a result from a permission-checked named skill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatSkillEvent'
+      responses:
+        '200':
+          description: Saved chat messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatExchange'
+        '401':
+          description: No or invalid token
+        '403':
+          description: The skill is not allowed for this account
   /api/v1/ask:
     post:
       summary: Cited answer or refusal
@@ -182,6 +254,91 @@ paths:
           description: info
 components:
   schemas:
+    SkillCatalog:
+      type: object
+      required: [role, skills]
+      properties:
+        role:
+          type: string
+        skills:
+          type: array
+          items:
+            type: object
+            required: [id, label, mode]
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              mode:
+                type: string
+                enum: [read, write, approval_required]
+    ModelReport:
+      type: object
+      required: [report, forecast, forecast_model, anomalies, anomaly_model, caveat]
+      properties:
+        report:
+          type: string
+        forecast:
+          type: object
+          additionalProperties: true
+        forecast_model:
+          type: object
+          additionalProperties: true
+        anomalies:
+          type: object
+          additionalProperties: true
+        anomaly_model:
+          type: object
+          additionalProperties: true
+        caveat:
+          type: string
+    ChatQuestion:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
+          minLength: 2
+          maxLength: 2000
+    ChatSkillEvent:
+      type: object
+      required: [skill_id, user_message, assistant_message]
+      properties:
+        skill_id:
+          type: string
+          enum: [forecast_assessment, anomaly_assessment, model_report, operations_triage, operations_approve, csv_ingestion]
+        user_message:
+          type: string
+        assistant_message:
+          type: string
+    ChatMessage:
+      type: object
+      required: [id, role, content, source, created_at]
+      properties:
+        id:
+          type: integer
+        role:
+          type: string
+          enum: [user, assistant]
+        content:
+          type: string
+        source:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    ChatHistory:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatMessage'
+    ChatExchange:
+      allOf:
+        - $ref: '#/components/schemas/ChatHistory'
     Question:
       type: object
       properties:

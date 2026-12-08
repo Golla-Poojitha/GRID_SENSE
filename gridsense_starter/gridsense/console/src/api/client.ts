@@ -28,7 +28,7 @@ function isApiErrorEnvelope(value: unknown): value is ApiErrorEnvelope {
     && typeof envelope.request_id === "string";
 }
 
-async function request<T>(path: string, method: "GET" | "POST", body?: unknown,
+async function request<T>(path: string, method: "GET" | "POST" | "DELETE", body?: unknown,
   extraHeaders?: HeadersInit): Promise<T> {
   const id = requestId();
   const headers = new Headers(extraHeaders);
@@ -106,6 +106,10 @@ export function apiGet<T>(path: string): Promise<T> {
 
 export function apiPost<T>(path: string, body: unknown, headers?: HeadersInit): Promise<T> {
   return request<T>(path, "POST", body, headers);
+}
+
+export function apiDelete<T>(path: string): Promise<T> {
+  return request<T>(path, "DELETE");
 }
 
 export async function apiUpload<T>(path: string, file: File): Promise<T> {
