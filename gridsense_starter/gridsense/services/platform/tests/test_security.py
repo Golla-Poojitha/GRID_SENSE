@@ -71,6 +71,22 @@ def test_custom_permission_is_forwarded_as_service_role() -> None:
     assert exc.value.status_code == 403
 
 
+@pytest.mark.parametrize(("role", "allowed"), [
+    ("admin", True),
+    ("operator", True),
+    ("planner", False),
+    ("engineer", False),
+])
+def test_triage_decision_route_requires_approve_permission(role: str, allowed: bool) -> None:
+    user = {"username": "test-user", "role": role}
+    if allowed:
+        assert authorize_path("/api/v1/runs/RUN-123/approve", user, method="POST") == "operator"
+    else:
+        with pytest.raises(HTTPException) as exc:
+            authorize_path("/api/v1/runs/RUN-123/approve", user, method="POST")
+        assert exc.value.status_code == 403
+
+
 def test_any_permitted_skill_can_open_authenticated_chat() -> None:
     custom_user = {"username": "forecast-reader", "role": "planner", "role_name": "forecast_reader",
                    "permissions": ["forecast:read"]}

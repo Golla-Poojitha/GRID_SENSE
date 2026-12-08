@@ -10,6 +10,23 @@ export type SkillId = "forecast_assessment" | "anomaly_assessment" | "model_repo
 
 const errorMessage = (error: unknown) => (error as ApiError)?.message ?? "The requested skill could not complete.";
 
+function SkillIcon({ skillId }: { skillId: string }) {
+  const iconPaths: Record<string, string> = {
+    forecast_assessment: "M3 16l4-5 3 2 5-7 3 2M3 20h18",
+    anomaly_assessment: "M12 3 2.8 20h18.4L12 3Zm0 6v5m0 3h.01",
+    model_report: "M6 3h8l4 4v14H6zM14 3v5h5M9 12h6m-6 4h6",
+    operations_triage: "M8 4h8m-7-2h6v4H9zM6 5H4v16h16V5h-2M8 12l2 2 5-5",
+    operations_approve: "m5 12 4 4L19 6",
+    knowledge_documents: "M5 4h14v16H5zM8 8h8m-8 4h8m-8 4h5",
+    csv_ingestion: "M12 15V3m-4 4 4-4 4 4M5 13v7h14v-7",
+    knowledge_qa: "M4 5h16v12H9l-5 4zM8 9h8m-8 4h5",
+  };
+
+  return <svg className="knowledge-skill-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+    <path d={iconPaths[skillId] ?? "M5 5h14v14H5zM8 12h8"} />
+  </svg>;
+}
+
 function records(value: unknown): Record<string, unknown>[] {
   return Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
 }
@@ -76,15 +93,23 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
   const [triageText, setTriageText] = useState("");
   const [area, setArea] = useState("");
   const [run, setRun] = useState<Run | null>(null);
+  const [pendingRuns, setPendingRuns] = useState<Run[]>([]);
   const [confirmDecision, setConfirmDecision] = useState<"approve" | "reject" | null>(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   function choose(skill: AssistantSkill) {
-    onActiveSkillsChange(activeSkills.includes(skill.id)
-      ? activeSkills.filter((id) => id !== skill.id)
-      : [...activeSkills, skill.id]);
+    const isActive = activeSkills.includes(skill.id);
+    if (skill.id === "csv_ingestion") {
+      onActiveSkillsChange(isActive ? [] : [skill.id]);
+    } else if (isActive) {
+      onActiveSkillsChange(activeSkills.filter((id) => id !== skill.id));
+    } else if (activeSkills.includes("csv_ingestion")) {
+      onActiveSkillsChange([skill.id]);
+    } else {
+      onActiveSkillsChange([...activeSkills, skill.id]);
+    }
     setError("");
   }
 
@@ -157,9 +182,10 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
       <p>Skills come from your account permissions. Each action calls a named GridSense API.</p></div></div>
     <div className="knowledge-citation-chips">
       {skills.map((skill) => <button type="button" key={skill.id}
-        className={activeSkills.includes(skill.id) ? "knowledge-citation-chip active" : "knowledge-citation-chip"}
+        className={activeSkills.includes(skill.id) ? "knowledge-citation-chip knowledge-skill-chip active" : "knowledge-citation-chip knowledge-skill-chip"}
         aria-pressed={activeSkills.includes(skill.id)} onClick={() => choose(skill)}>
-        {skill.label} · {skill.mode.replace(/_/g, " ")}
+        <SkillIcon skillId={skill.id} />
+        <span>{skill.label} · {skill.mode.replace(/_/g, " ")}</span>
       </button>)}
     </div>
     <p className="knowledge-muted">{activeSkills.length
@@ -254,10 +280,14 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
       {run && <div className="knowledge-confirm-box">
         <strong>Review run {run.run_id}</strong><p>Status: {run.status}</p>
         {run.plan && <pre>{JSON.stringify(run.plan, null, 2)}</pre>}
-        {run.status === "pending_approval" && <div className="knowledge-confirm-actions">
-          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => void decide("approve")}>Approve and create ticket</button>
-          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void decide("reject")}>Reject run</button>
-        </div>}
+        {run.status === "pending_approval" && (confirmDecision ? <div className="knowledge-confirm-actions" role="alertdialog" aria-label="Confirm operations decision">
+          <span>{confirmDecision === "approve" ? `Confirm approving run ${run.run_id} and creating a ticket?` : `Confirm rejecting run ${run.run_id}?`}</span>
+          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => { const decision = confirmDecision; setConfirmDecision(null); void decide(decision); }}>Confirm {confirmDecision}</button>
+          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision(null)}>Cancel</button>
+        </div> : <div className="knowledge-confirm-actions">
+          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision("approve")}>Approve and create ticket</button>
+          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision("reject")}>Reject run</button>
+        </div>)}
       </div>}
     </div>}
     {error && <p className="knowledge-refusal-reason" role="alert">{error}</p>}

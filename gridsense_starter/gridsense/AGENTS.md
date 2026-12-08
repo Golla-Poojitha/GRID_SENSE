@@ -304,6 +304,32 @@ runs cited RAG. `/api/v1/reports/models` uses the gateway for authorized model r
 triage is created only on an explicit instruction and approval/rejection still requires a named
 decision through the Operations Agent API. Admin CSV ingestion remains a separate explicit upload.
 
+Agentic skill selector UI note (2026-12-08): `console/src/features/knowledge/AgenticSkillsPanel.tsx`
+renders a small skill-specific outline icon inside each permission-filtered skill toggle. Keep the
+icons decorative (`aria-hidden`) and compact (13px); the button text remains the accessible label.
+Meter CSV ingestion is exclusive in the selector: turning it on clears the other active skills,
+and turning on another skill while it is active replaces it. All non-ingestion skills remain
+stackable.
+The shared `.knowledge-citation-chip` style in `knowledge.css` also styles citations and pending-run
+controls, so keep any future skill-only visual changes scoped with an additional class when they
+should not affect those controls. The Console image was rebuilt locally after this UI change; its
+production build/typecheck passed and `/` returned HTTP 200. No image was published.
+
+Triage decision access and behavior (2026-12-08): `POST /api/v1/runs/{run_id}/approve` accepts both
+`approve` and `reject`. Through the Platform gateway, built-in `operator` and `admin` users can decide
+because both have `operations:approve`; Planner and Engineer cannot. A custom role must include both
+`operations:approve` to submit a decision; it also needs `operations:use` to load/list runs in the
+console and use the full triage workflow. The gateway checks the permission and forwards a
+short-lived downstream token with the Agent's required `operator` service role. The Agent endpoint
+itself is operator-role-only, so user requests should go through the gateway rather than directly to
+port 8004. The Agent also requires `approved_by` to match the JWT subject and the run to be pending.
+Approve creates one ticket (same-decision retries return
+the existing decision); reject creates no ticket; an opposite decision or an escalated run returns
+409. Agent API tests passed (11/11), covering approval/idempotency, rejection, approver mismatch, and
+the closed gate. Platform authorization tests passed (15/15), including the Admin/Operator versus
+Planner/Engineer decision-route matrix. Host Python lacked required test packages; both suites ran in
+disposable local containers, with no test data written to the persistent app database.
+
 Environment recovery context (2026-12-08): Compose commands must be run from `gridsense/` with
 `--env-file .env -f infra/compose.yaml`; running from `infra/` without `--env-file ../.env` makes
 Compose report required variables as missing. The forecast service was unhealthy because the
