@@ -114,3 +114,44 @@ def test_load_weather_converts_units_quarantines_ranges_and_assumes_ist(tmp_path
     assert clean.iloc[0]["zone"] == "Z1"
     assert bad.iloc[0]["reason"] == "OUT_OF_RANGE"
     assert bad.iloc[0]["temp"] == "70"
+
+
+def test_load_feeder_load_interpolates_short_gaps_and_keeps_zero_outages(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_RAW", tmp_path)
+    feeders = pd.DataFrame([{"feeder_id": "F01", "zone": "Z1", "rated_kw": 100.0, "area_type": "urban", "areas": "A"}])
+    raw = pd.DataFrame([
+        {"feeder_id": " f01 ", "timestamp": "2024-01-01 00:00", "load_kw": "10", "unit": "kW"},
+        {"feeder_id": "F01", "timestamp": "2024-01-01 02:00", "load_kw": "30", "unit": "kW"},  # 1h gap -> interpolated to 20
+        {"feeder_id": "F01", "timestamp": "2024-01-01 03:00", "load_kw": "0", "unit": "kW"},   # real outage kept
+        {"feeder_id": "F01", "timestamp": "2024-01-01 04:00", "load_kw": "-5", "unit": "kW"},  # negative -> quarantined
+        {"feeder_id": "F01", "timestamp": "2024-01-01 05:00", "load_kw": "250", "unit": "kW"}, # >2x rated -> quarantined
+    ])
+    raw.to_csv(tmp_path / "feeder_load_raw.csv.gz", index=False, compression="gzip")
+    clean, bad = dl.load_feeder_load(feeders)
+    assert set(bad["reason"]) == {"NEGATIVE", "ABOVE_LIMIT"}
+    assert len(clean) == 4
+    assert clean["load_kw"].tolist() == [10.0, 20.0, 30.0, 0.0]
+    assert clean["is_estimated"].tolist() == [False, True, False, False]
+
+
+def test_load_inspections_with_quarantine_and_staleness(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_RAW", tmp_path)
+    meters = pd.DataFrame([{"meter_id": "M000001"}])
+    pd.DataFrame([
+        {"inspection_id": "I1", "meter_id": "M000001", "inspected_on": "2024-05-01", "outcome": "confirmed", "inspector": "A"},
+        {"inspection_id": "I2", "meter_id": "M999999", "inspected_on": "2024-05-01", "outcome": "confirmed", "inspector": "A"},
+        {"inspection_id": "I3", "meter_id": "M000001", "inspected_on": "2024-05-01", "outcome": "mystery", "inspector": "A"},
+    ]).to_csv(tmp_path / "inspections.csv", index=False)
+    clean, bad = dl.load_inspections_with_quarantine(meters)
+    assert len(clean) == 1 and clean.iloc[0]["inspection_id"] == "I1"
+    assert set(bad["reason"]) == {"UNKNOWN_METER", "UNKNOWN_OUTCOME"}
+
+    t0 = pd.Timestamp("2024-09-30T17:30:00Z")
+    fl = pd.DataFrame([
+        {"feeder_id": "F01", "ts_start": t0, "load_kw": 50.0},
+        {"feeder_id": "F02", "ts_start": t0 - pd.Timedelta(hours=48), "load_kw": 40.0},
+    ])
+    st = dl.check_staleness(fl, pd.DataFrame(columns=["ts_start"]))
+    assert st["is_stale"] is True
+    assert st["stale_feeders"] == ["F02"]
+    assert st["as_of"] == (t0 + pd.Timedelta(hours=1)).isoformat()

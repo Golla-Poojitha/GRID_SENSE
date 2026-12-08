@@ -89,6 +89,7 @@ def eval_end_to_end(
     superseded_leaks = 0
     failures: list[dict[str, Any]] = []
     latencies: list[float] = []
+    faithfulness_scores: list[float] = []
 
     for q in questions:
         t0 = time.perf_counter()
@@ -133,12 +134,22 @@ def eval_end_to_end(
                         "got": sorted(x for x in cited_docs if x),
                     }
                 )
+            if not res["refused"]:
+                from app.services.verifier import compute_faithfulness
+
+                faithfulness_scores.append(
+                    compute_faithfulness(
+                        res.get("answer", ""),
+                        [str(c.get("snippet", "")) for c in res.get("citations", [])],
+                    )
+                )
 
     total = max(1, len(questions))
     return {
         "total_questions": len(questions),
         "refusal_accuracy": round(correct_refusal_decisions / total, 4),
         "citation_correctness": round(citation_hits / max(1, answered_expected), 4),
+        "faithfulness": round(sum(faithfulness_scores) / max(1, len(faithfulness_scores)), 4),
         "superseded_leaks": superseded_leaks,
         "avg_latency_ms": round(sum(latencies) / total, 2),
         "llm_provider": llm.provider,

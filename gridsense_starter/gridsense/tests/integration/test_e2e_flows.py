@@ -122,8 +122,8 @@ def test_flow_c_agent_triage_approval_gate_and_idempotency() -> None:
 
 
 def test_flow_d_knowledge_gateway_rbac_and_grounding() -> None:
-    status, _, denied = request("/api/v1/ask", token_for("planner"), "POST", {"question": "What is SOP-02?"})
-    assert status == 403 and isinstance(denied, dict) and denied["code"] == "forbidden"
+    status, _, planner_docs_denied = request("/api/v1/documents", token_for("planner"))
+    assert status == 403 and isinstance(planner_docs_denied, dict) and planner_docs_denied["code"] == "forbidden"
 
     status, _, docs_denied = request("/api/v1/documents", token_for("operator"))
     assert status == 403 and isinstance(docs_denied, dict) and docs_denied["code"] == "forbidden"

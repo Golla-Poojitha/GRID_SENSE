@@ -8,7 +8,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.core.security import require_role
+from app.core.security import effective_permissions, require_role
 from app.core import config
 from app.schemas.knowledge import AnswerOut, QuestionIn
 from app.services.rag_pipeline import answer_question, stream_answer_sse
@@ -51,7 +51,7 @@ def model_report(request: Request, _user: dict = Depends(require_role("operator"
 @router.get("/skills")
 def available_skills(_user: dict = Depends(require_role("engineer", "operator", "planner", "admin"))):
     """Expose skills from the signed-in account's effective permissions, including custom roles."""
-    permissions = set(_user.get("permissions", []))
+    permissions = effective_permissions(_user)
     candidates = [
         ("knowledge_qa", "GridSense knowledge Q&A", "read", {"knowledge:ask"}),
         ("knowledge_documents", "Browse the document corpus", "read", {"knowledge:read"}),

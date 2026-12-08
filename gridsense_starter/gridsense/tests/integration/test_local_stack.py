@@ -226,19 +226,19 @@ def test_dataset_admin_permission_is_enforced() -> None:
         assert body["code"] == "unsupported_dataset"
 
 
-def test_candidate_worker_psi_gate_uses_strict_point_zero_five_threshold() -> None:
+def test_candidate_worker_psi_flags_drift_without_auto_promoting() -> None:
     script = """import sys,tempfile
 sys.path.insert(0, '/opt/medallion')
 from pathlib import Path
 import numpy as np,pandas as pd
-from worker import calculate_drift,should_promote
+from worker import calculate_drift,drift_exceeds_threshold,should_promote
 with tempfile.TemporaryDirectory() as d:
  p=Path(d); ref=pd.DataFrame({'load':[float(x) for x in range(100)]}); same=ref.copy(); shifted=pd.DataFrame({'load':[float(x+1000) for x in range(100)]})
  ref.to_parquet(p/'ref.parquet'); same.to_parquet(p/'same.parquet'); shifted.to_parquet(p/'shifted.parquet')
  same_drift,_=calculate_drift(p/'ref.parquet',p/'same.parquet'); shift_drift,_=calculate_drift(p/'ref.parquet',p/'shifted.parquet')
- assert same_drift == 0.0 and not should_promote(same_drift)
- assert shift_drift is not None and shift_drift > 0.05 and should_promote(shift_drift)
- assert not should_promote(None) and not should_promote(0.05)
+ assert same_drift == 0.0 and not drift_exceeds_threshold(same_drift) and not should_promote(same_drift)
+ assert shift_drift is not None and shift_drift > 0.05 and drift_exceeds_threshold(shift_drift) and not should_promote(shift_drift)
+ assert not drift_exceeds_threshold(None) and not drift_exceeds_threshold(0.05)
 """
     subprocess.run(
         ["docker", "compose", "--env-file", ".env", "-f", "infra/compose.yaml", "exec", "-T",

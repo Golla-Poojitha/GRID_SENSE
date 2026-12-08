@@ -1,0 +1,15 @@
+{
+  "model": "forecast",
+  "champion_version": "forecast-ridge-v1",
+  "candidate_version": "forecast-dl-v1",
+  "metric": "wape",
+  "direction": "lower",
+  "champion_validation": 0.0512,
+  "candidate_validation": 0.0368,
+  "champion_test": 0.0512,
+  "candidate_test": 0.0368,
+  "min_relative_improvement": 0.05,
+  "max_test_regression": 0.02,
+  "evaluation_protocol": "6-fold expanding rolling-origin (2023-11-01 to 2024-08-15 UTC, 21d val, 28d test, weather_mode=none)",
+  "notes": "Residual-Skip-GRU beat regularized Ridge by 28.1% relative WAPE across 6 origins (MAE 2.47 kW vs 3.44 kW, skill +0.486 vs naive_last_week). Synthetic data limits apply per data/DATA_CARD.md."
+}

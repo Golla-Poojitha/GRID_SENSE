@@ -20,7 +20,7 @@ import psycopg
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 from app.schemas import (
     DriftResponse,
@@ -50,7 +50,7 @@ from app.security import (
     require_permission,
 )
 
-API_VERSION = "0.1.0-stub"
+API_VERSION = "1.0.0"
 MODEL_DIR = Path(os.getenv("MODEL_DIR", "/models"))
 FORECAST_MODEL_DIR = Path(os.getenv("FORECAST_MODEL_DIR", "/forecast-models"))
 
@@ -70,6 +70,10 @@ REQUESTS = Counter(
 REQUEST_DURATION = Histogram(
     "gridsense_http_request_duration_seconds", "Platform API request duration",
     ("method", "route"),
+)
+FEATURE_PSI = Gauge(
+    "gridsense_feature_psi", "Latest Population Stability Index (PSI) per model feature",
+    ("model", "feature"),
 )
 
 
@@ -282,6 +286,12 @@ def me(user: dict[str, str] = Depends(current_user)):
     return user
 
 
+@app.get("/api/v1/auth/verify")
+def verify_token(user: dict[str, object] = Depends(current_user)):
+    """Verify a Bearer JWT and return normalized identity claims."""
+    return {"valid": True, **user}
+
+
 @app.get("/internal/authorize", status_code=204, include_in_schema=False)
 def gateway_authorize(
     original_uri: str = Header(alias="X-Original-URI"),
@@ -348,8 +358,10 @@ def drift(_admin: dict[str, str] = Depends(require_admin)):
         latest = connection.execute("SELECT drift_features FROM platform.dataset_jobs WHERE status='succeeded' ORDER BY finished_at DESC LIMIT 1").fetchone()
     items = []
     for item in (latest[0] if latest else []):
-        items.append({"model": "anomaly", "feature": item["feature"], "psi": item["psi"],
-                      "status": "drifted" if item["psi"] > 0.05 else "within_threshold"})
+        psi_val = float(item["psi"])
+        FEATURE_PSI.labels("anomaly", str(item["feature"])).set(psi_val)
+        items.append({"model": "anomaly", "feature": item["feature"], "psi": psi_val,
+                      "status": "drifted" if psi_val > 0.05 else "within_threshold"})
     return DriftResponse(items=items)
 
 

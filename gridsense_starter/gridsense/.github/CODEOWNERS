@@ -1,0 +1,34 @@
+# GridSense Monorepo Ownership (Capstone Brief Section 9.2 & Playbook Section 3)
+# Review pairs: A -> B, B -> C, C -> D, D -> A
+# Replace @gridsense-* team handles with your GitHub organization/usernames.
+
+# Shared contracts require approval from Platform and every consuming squad
+/contracts/                         @gridsense-platform @gridsense-anomaly @gridsense-forecast @gridsense-knowledge @gridsense-agent
+
+# Member A: Platform, Infra, Gateway, Console Shell & Integration
+/services/platform/                 @gridsense-platform
+/infra/                             @gridsense-platform
+/tests/integration/                 @gridsense-platform
+/.github/                           @gridsense-platform
+/console/src/app/                   @gridsense-platform
+/console/src/api/                   @gridsense-platform
+/console/src/shared/                @gridsense-platform
+/console/src/features/platform/     @gridsense-platform @gridsense-forecast
+
+# Member B: Data Pipeline & Anomaly ML
+/services/anomaly/                  @gridsense-anomaly
+/services/platform/pipeline/        @gridsense-anomaly
+/console/src/features/anomalies/    @gridsense-anomaly
+
+# Member C: Forecast DL & Model Lifecycle
+/services/forecast/                 @gridsense-forecast
+/console/src/features/forecast/     @gridsense-forecast
+
+# Member D: Knowledge RAG & Operations Agent
+/services/knowledge/                @gridsense-knowledge
+/services/agent/                    @gridsense-agent @gridsense-platform
+/console/src/features/knowledge/    @gridsense-knowledge
+/console/src/features/operations/   @gridsense-agent @gridsense-platform
+
+# Raw data is read-only
+/data/raw/                          @gridsense-platform

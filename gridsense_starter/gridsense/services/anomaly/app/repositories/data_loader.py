@@ -60,19 +60,35 @@ def load_feeders() -> pd.DataFrame:
     return df[["feeder_id", "zone", "rated_kw", "area_type", "areas"]]
 
 
-def load_inspections(meters: pd.DataFrame) -> pd.DataFrame:
-    """Inspection outcomes (our labels). Rows with an unknown meter or outcome are dropped."""
-    df = pd.read_csv(config.DATA_RAW / "inspections.csv", dtype=str)
-    df["meter_id"] = normalise_id(df["meter_id"])
-    df["outcome"] = df["outcome"].str.strip().str.lower()
-    df["inspected_on"] = pd.to_datetime(df["inspected_on"], errors="coerce")
+def load_inspections_with_quarantine(meters: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Inspection outcomes (our labels). Invalid rows are quarantined with a reason code."""
+    raw = pd.read_csv(config.DATA_RAW / "inspections.csv", dtype=str)
+    raw["source_file"] = "inspections.csv"
+    raw["row_number"] = range(2, len(raw) + 2)
 
-    valid = (
-        df["meter_id"].isin(meters["meter_id"])
-        & df["outcome"].isin(config.INSPECTION_OUTCOMES)
-        & df["inspected_on"].notna()
-    )
-    return df[valid].reset_index(drop=True)
+    meter_id = normalise_id(raw["meter_id"])
+    outcome = raw["outcome"].str.strip().str.lower()
+    inspected_on = pd.to_datetime(raw["inspected_on"], errors="coerce")
+
+    reason = _first_reason([
+        (~meter_id.isin(meters["meter_id"]), "UNKNOWN_METER"),
+        (~outcome.isin(config.INSPECTION_OUTCOMES), "UNKNOWN_OUTCOME"),
+        (inspected_on.isna(), "BAD_DATE"),
+    ], raw.index)
+
+    bad = reason.notna()
+    quarantine = raw[bad].assign(reason=reason[bad]).reset_index(drop=True)
+    clean = raw[~bad].drop(columns=["source_file", "row_number"]).copy()
+    clean["meter_id"] = meter_id[~bad]
+    clean["outcome"] = outcome[~bad]
+    clean["inspected_on"] = inspected_on[~bad]
+    return clean.reset_index(drop=True), quarantine
+
+
+def load_inspections(meters: pd.DataFrame) -> pd.DataFrame:
+    """Inspection outcomes (our labels). Convenience wrapper returning only valid rows."""
+    clean, _ = load_inspections_with_quarantine(meters)
+    return clean
 
 
 def load_outages() -> pd.DataFrame:
@@ -208,9 +224,110 @@ def load_feeder_load(feeders: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
 
     bad = reason.notna()
     quarantine = raw[bad].assign(reason=reason[bad])
-    clean = pd.DataFrame({"feeder_id": feeder_id, "ts_start": ts, "load_kw": load_kw})[~bad]
+    clean = pd.DataFrame({
+        "feeder_id": feeder_id,
+        "ts_start": ts,
+        "load_kw": load_kw,
+        "is_estimated": False,
+    })[~bad]
     clean = clean.drop_duplicates(["feeder_id", "ts_start"], keep="last")
+    clean = _fill_short_feeder_gaps(clean)
     return clean.reset_index(drop=True), quarantine.reset_index(drop=True)
+
+
+def _fill_short_feeder_gaps(df: pd.DataFrame) -> pd.DataFrame:
+    """Interpolate 1-2h feeder load gaps with is_estimated=True; leave longer gaps missing."""
+    if df.empty:
+        return df
+    parts = []
+    for feeder, g in df.sort_values(["feeder_id", "ts_start"]).groupby("feeder_id"):
+        g = g.set_index("ts_start")
+        every_hour = pd.date_range(g.index.min(), g.index.max(), freq="h")
+        g = g.reindex(every_hour)
+        missing = g["load_kw"].isna()
+        gap_id = (missing != missing.shift()).cumsum()
+        gap_len = missing.groupby(gap_id).transform("size")
+        short = missing & (gap_len <= config.MAX_FILL_HOURS)
+        long = missing & (gap_len > config.MAX_FILL_HOURS)
+        g["load_kw"] = g["load_kw"].where(~short, g["load_kw"].interpolate(method="time"))
+        g.loc[short, "is_estimated"] = True
+        g = g[~long]
+        g["feeder_id"] = feeder
+        g["is_estimated"] = g["is_estimated"].fillna(False).infer_objects(copy=False).astype(bool)
+        parts.append(g.rename_axis("ts_start").reset_index())
+    return pd.concat(parts, ignore_index=True)
+
+
+def load_holidays() -> pd.DataFrame:
+    """Illustrative holiday calendar: day, name, note."""
+    path = config.DATA_RAW / "holidays.csv"
+    if not path.exists():
+        return pd.DataFrame(columns=["day", "name", "note"])
+    df = pd.read_csv(path, dtype=str)
+    day_col = "date" if "date" in df.columns else "day"
+    out = pd.DataFrame({
+        "day": pd.to_datetime(df[day_col], errors="coerce").dt.date,
+        "name": df["name"].astype("string").str.strip(),
+        "note": df["note"].astype("string").str.strip() if "note" in df.columns else pd.Series(pd.NA, index=df.index),
+    })
+    return out.dropna(subset=["day", "name"]).drop_duplicates(["day"], keep="last").reset_index(drop=True)
+
+
+def load_complaints() -> pd.DataFrame:
+    """Customer complaints (received_ts converted from IST to UTC; no feeder_id column)."""
+    path = config.DATA_RAW / "complaints.csv"
+    if not path.exists():
+        return pd.DataFrame(columns=["complaint_id", "received_ts", "channel", "consumer_ref", "area_text", "text"])
+    df = pd.read_csv(path, dtype=str)
+    local = pd.to_datetime(df["received_ts"], errors="coerce")
+    received_ts = local.dt.tz_localize(config.LOCAL_TZ, ambiguous="NaT", nonexistent="shift_forward").dt.tz_convert("UTC")
+    out = pd.DataFrame({
+        "complaint_id": df["complaint_id"].astype("string").str.strip(),
+        "received_ts": received_ts,
+        "channel": df.get("channel", pd.Series(pd.NA, index=df.index)),
+        "consumer_ref": df.get("consumer_ref", pd.Series(pd.NA, index=df.index)),
+        "area_text": df.get("area_text", pd.Series(pd.NA, index=df.index)),
+        "text": df["text"].astype("string").str.strip(),
+    })
+    return out.dropna(subset=["complaint_id", "received_ts", "text"]).drop_duplicates(["complaint_id"], keep="last").reset_index(drop=True)
+
+
+def load_crews() -> pd.DataFrame:
+    """Crew roster snapshot."""
+    path = config.DATA_RAW / "crews.csv"
+    if not path.exists():
+        return pd.DataFrame(columns=["crew_id", "zone", "skill", "status", "base"])
+    df = pd.read_csv(path, dtype=str)
+    df["crew_id"] = normalise_id(df["crew_id"])
+    df["zone"] = df["zone"].astype("string").str.strip()
+    return df[["crew_id", "zone", "skill", "status", "base"]].drop_duplicates(["crew_id"], keep="last").reset_index(drop=True)
+
+
+def check_staleness(
+    feeder_load: pd.DataFrame,
+    readings: pd.DataFrame,
+    max_lag_hours: int = 24,
+) -> dict:
+    """Check feed freshness relative to the demo clock (as_of = latest loaded hour + 1h)."""
+    candidates = []
+    if not feeder_load.empty:
+        candidates.append(pd.to_datetime(feeder_load["ts_start"], utc=True).max())
+    if not readings.empty:
+        candidates.append(pd.to_datetime(readings["ts_start"], utc=True).max())
+    if not candidates:
+        return {"as_of": None, "stale_feeders": [], "is_stale": True}
+    latest = max(candidates)
+    as_of = latest + pd.Timedelta(hours=1)
+    cutoff = latest - pd.Timedelta(hours=max_lag_hours)
+    stale_feeders: list[str] = []
+    if not feeder_load.empty:
+        per_feeder = pd.to_datetime(feeder_load["ts_start"], utc=True).groupby(feeder_load["feeder_id"]).max()
+        stale_feeders = sorted(per_feeder[per_feeder < cutoff].index.tolist())
+    return {
+        "as_of": as_of.isoformat(),
+        "stale_feeders": stale_feeders,
+        "is_stale": len(stale_feeders) > 0,
+    }
 
 
 def load_weather() -> tuple[pd.DataFrame, pd.DataFrame]:

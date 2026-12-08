@@ -99,6 +99,15 @@ class TriageAgent:
         text = (complaint.get("text") or "").strip()
         run = _Run(self.store.create_run(complaint, complaint_id=complaint.get("complaint_id")))
         self.store.add_audit(actor, "triage_started", run.run_id, request_id, {"channel": complaint.get("channel")})
+        try:
+            return self._run_triage(run, complaint, text, actor, token, request_id, started)
+        except Exception as exc:
+            self.store.update_run(run.run_id, status="failed", escalation_reason=f"unexpected error: {type(exc).__name__}")
+            self.store.add_audit(actor, "triage_failed", run.run_id, request_id, {"error": type(exc).__name__})
+            raise
+
+    def _run_triage(self, run: _Run, complaint: dict, text: str, actor: str,
+                    token: str | None, request_id: str | None, started: float) -> dict:
 
         # 1. extraction (LLM + Pydantic + one retry + safety override)
         ex = extract(text, chat=self.chat)

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiDelete, apiGet, apiPost, type ApiError } from "../../api/client";
+import { apiDelete, apiGet, apiPost, getApiToken, type ApiError } from "../../api/client";
 import type { Answer, ChatExchange, ChatHistory, DocCreateInput, DocItem, DocList, ModelReport, SkillCatalog, StreamEvent } from "./types";
 
 const TOKEN_KEY = "gridsense.access_token";
@@ -83,7 +83,7 @@ export async function streamKnowledgeAnswer(
     Accept: "text/event-stream",
     "X-Request-ID": reqId,
   });
-  const token = window.sessionStorage.getItem(TOKEN_KEY);
+  const token = getApiToken() ?? window.sessionStorage.getItem(TOKEN_KEY);
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   let response: Response;

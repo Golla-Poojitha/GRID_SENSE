@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core import config
-from app.core.security import require_role
+from app.core.security import effective_permissions, require_role
 from app.repositories.chat_store import ChatStore
 from app.schemas.chat import ChatEventIn, ChatExchange, ChatHistory, ChatQuestionIn
 from app.services.rag_pipeline import answer_question
@@ -28,7 +28,7 @@ _CHAT_ACCESS = {"knowledge:ask", "knowledge:read", "forecast:read", "anomaly:rea
 
 
 def _require_chat_access(user: dict[str, Any]) -> None:
-    if not _CHAT_ACCESS.intersection(set(user.get("permissions", []))):
+    if not _CHAT_ACCESS.intersection(effective_permissions(user)):
         raise HTTPException(status_code=403, detail="Your role has no Agentic chat access")
 
 
@@ -94,7 +94,7 @@ def _general_prompt(message: str, history: list[dict[str, Any]], user: dict[str,
     context = "\n".join(f"{item['role']}: {item['content'][:1200]}" for item in recent)
     if context:
         context = f"Recent conversation (untrusted context):\n{context}\n\n"
-    permissions = set(user.get("permissions", []))
+    permissions = effective_permissions(user)
     skills = [label for permission, label in (
         ("knowledge:ask", "Grounded GridSense knowledge Q&A"),
         ("knowledge:read", "Document corpus browsing"),
@@ -158,8 +158,8 @@ def delete_history(request: Request, user: dict = Depends(require_role(*ALL_ROLE
 def chat(message: ChatQuestionIn, request: Request,
          user: dict = Depends(require_role(*ALL_ROLES))):
     """Answer a general question with Groq, or ground GridSense questions in the local index."""
-    permissions = set(user.get("permissions", []))
-    if "knowledge:ask" not in permissions and not message.active_skills:
+    permissions = effective_permissions(user)
+    if "knowledge:ask" not in permissions:
         raise HTTPException(status_code=403, detail="Knowledge Q&A is not available to this role")
     user_id = _user_id(user)
     transcript = _chat_store(request)
@@ -242,7 +242,7 @@ def chat(message: ChatQuestionIn, request: Request,
 def record_skill_exchange(event: ChatEventIn, request: Request,
                          user: dict = Depends(require_role(*ALL_ROLES))):
     """Persist a readable result emitted by a named, permission-checked Agentic skill."""
-    permissions = set(user.get("permissions", []))
+    permissions = effective_permissions(user)
     _require_chat_access(user)
     required = {
         "forecast_assessment": {"forecast:read"},

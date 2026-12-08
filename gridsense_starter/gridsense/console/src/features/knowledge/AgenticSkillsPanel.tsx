@@ -76,7 +76,7 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
   const [triageText, setTriageText] = useState("");
   const [area, setArea] = useState("");
   const [run, setRun] = useState<Run | null>(null);
-  const [pendingRuns, setPendingRuns] = useState<Run[]>([]);
+  const [confirmDecision, setConfirmDecision] = useState<"approve" | "reject" | null>(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -206,10 +206,28 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
       </form>
       {run && <div className="knowledge-confirm-box" role="status"><strong>Run {run.run_id}</strong> · {run.status}
         {run.priority_score != null && <span> · priority {run.priority_score.toFixed(2)}</span>}
-        {run.status === "pending_approval" && skills.some((skill) => skill.id === "operations_approve") && <div className="knowledge-confirm-actions">
-          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => void decide("approve")}>Approve and create ticket</button>
-          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void decide("reject")}>Reject run</button>
-        </div>}
+        {run.status === "pending_approval" && skills.some((skill) => skill.id === "operations_approve") && (
+          confirmDecision ? (
+            <div className="knowledge-confirm-actions" role="alertdialog" aria-label="Confirm operations decision">
+              <span>
+                {confirmDecision === "approve"
+                  ? `Confirm approving run ${run.run_id} and creating an operational ticket?`
+                  : `Confirm rejecting run ${run.run_id}?`}
+              </span>
+              <button type="button" className="knowledge-btn-primary" disabled={busy}
+                onClick={() => { const d = confirmDecision; setConfirmDecision(null); void decide(d); }}>
+                {busy ? "Submitting…" : `Confirm ${confirmDecision}`}
+              </button>
+              <button type="button" className="knowledge-btn-secondary" disabled={busy}
+                onClick={() => setConfirmDecision(null)}>Cancel</button>
+            </div>
+          ) : (
+            <div className="knowledge-confirm-actions">
+              <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision("approve")}>Approve and create ticket</button>
+              <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision("reject")}>Reject run</button>
+            </div>
+          )
+        )}
         {run.ticket_id && <p>Created ticket {run.ticket_id}</p>}
       </div>}
     </div>}
