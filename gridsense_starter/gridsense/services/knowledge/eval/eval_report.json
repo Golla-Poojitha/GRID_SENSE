@@ -1,0 +1,87 @@
+{
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "reranker_model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "chunking_experiment": {
+    "200": {
+      "total_chunks": 41,
+      "hybrid": {
+        "hit_at_1": 0.9189,
+        "hit_at_3": 1.0,
+        "hit_at_5": 1.0,
+        "mrr": 0.9595,
+        "avg_latency_ms": 26.68
+      }
+    },
+    "400": {
+      "total_chunks": 41,
+      "hybrid": {
+        "hit_at_1": 0.9189,
+        "hit_at_3": 1.0,
+        "hit_at_5": 1.0,
+        "mrr": 0.9595,
+        "avg_latency_ms": 26.2
+      }
+    },
+    "800": {
+      "total_chunks": 41,
+      "hybrid": {
+        "hit_at_1": 0.9189,
+        "hit_at_3": 1.0,
+        "hit_at_5": 1.0,
+        "mrr": 0.9595,
+        "avg_latency_ms": 25.48
+      }
+    }
+  },
+  "retrieval_ablation": {
+    "dense_only": {
+      "hit_at_1": 0.9189,
+      "hit_at_3": 1.0,
+      "hit_at_5": 1.0,
+      "mrr": 0.9595,
+      "avg_latency_ms": 25.39
+    },
+    "bm25_only": {
+      "hit_at_1": 0.9189,
+      "hit_at_3": 0.973,
+      "hit_at_5": 1.0,
+      "mrr": 0.9527,
+      "avg_latency_ms": 0.78
+    },
+    "hybrid_rrf": {
+      "hit_at_1": 0.9189,
+      "hit_at_3": 1.0,
+      "hit_at_5": 1.0,
+      "mrr": 0.9595,
+      "avg_latency_ms": 23.95
+    },
+    "hybrid_rerank": {
+      "hit_at_1": 0.9459,
+      "hit_at_3": 1.0,
+      "hit_at_5": 1.0,
+      "mrr": 0.9685,
+      "avg_latency_ms": 184.78
+    }
+  },
+  "end_to_end": {
+    "total_questions": 45,
+    "refusal_accuracy": 1.0,
+    "citation_correctness": 0.973,
+    "superseded_leaks": 0,
+    "avg_latency_ms": 177.88,
+    "llm_provider": "stub",
+    "llm_model": "deterministic-extractive-stub",
+    "failure_count": 1,
+    "failures": [
+      {
+        "id": "Q26",
+        "bucket": "multi_hop",
+        "type": "wrong_citation",
+        "expected": "SOP-03",
+        "got": [
+          "SOP-01"
+        ]
+      }
+    ]
+  }
+}
