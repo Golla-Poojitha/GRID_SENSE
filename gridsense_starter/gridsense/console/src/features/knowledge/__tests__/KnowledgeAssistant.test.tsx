@@ -4,6 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KnowledgeAssistant from "../KnowledgeAssistant";
 
+function json(payload: unknown, status = 200, requestId = "req-1"): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Request-ID": requestId },
+  });
+}
+
 function renderWithQuery(ui: React.ReactElement) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -11,151 +18,98 @@ function renderWithQuery(ui: React.ReactElement) {
   return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
 }
 
+const fullSkills = {
+  role: "admin",
+  skills: [
+    { id: "knowledge_qa", label: "Knowledge Q&A", description: "Ask grounded SOP questions", mode: "read_only" },
+    { id: "knowledge_documents", label: "Document Corpus", description: "Inspect indexed documents", mode: "read_only" },
+  ],
+};
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
 describe("KnowledgeAssistant", () => {
-  it("renders empty state with example questions and opens citation drawer on click", async () => {
+  it("loads role skills and chat history and renders permitted tabs", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/skills")) return json(fullSkills);
+      if (url.endsWith("/api/v1/chat/history")) return json({ messages: [] });
+      return json({});
+    });
+
+    renderWithQuery(<KnowledgeAssistant />);
+
+    expect(screen.getByRole("heading", { name: /Knowledge & Agentic/i })).toBeInTheDocument();
+    expect(await screen.findByRole("tab", { name: /Document corpus/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Agentic chat/i })).toBeInTheDocument();
+  });
+
+  it("sends a chat message and renders the assistant reply", async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          answer: "Confirm the trip on the monitoring screen and check for safety hazards [C1].",
-          refused: false,
-          reason: "",
-          index_version: "knowledge-idx-v1",
-          prompt_version: "rag-prompt-v1.0",
-          model: "llama-3.3-70b-versatile",
-          citations: [
-            {
-              document: "SOP-02 Feeder Trip Response (v2.0)",
-              doc_id: "SOP-02",
-              version: "2.0",
-              status: "current",
-              section: "2. Immediate actions",
-              page: 1,
-              score: 6.42,
-              snippet: "2.1 Confirm the trip on the monitoring screen and note the protection relay indication.",
-            },
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/skills")) return json(fullSkills);
+      if (url.endsWith("/api/v1/chat/history")) return json({ messages: [] });
+      if (url.endsWith("/api/v1/chat") && init?.method === "POST") {
+        return json({
+          messages: [
+            { id: "m1", role: "user", content: "What does SOP-02 require?", source: "user", created_at: "2024-09-30T10:00:00Z" },
+            { id: "m2", role: "assistant", content: "Confirm the trip on the monitoring screen [C1].", source: "knowledge", created_at: "2024-09-30T10:00:01Z" },
           ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json", "X-Request-ID": "req-1" } },
-      ),
-    );
+        });
+      }
+      return json({});
+    });
 
     renderWithQuery(<KnowledgeAssistant />);
-    expect(screen.getByText(/Ask a technical or regulatory question/i)).toBeInTheDocument();
 
-    // Switch off SSE to exercise POST /api/v1/ask path cleanly
-    await user.click(screen.getByLabelText(/Stream \(SSE\)/i));
-    await user.type(
-      screen.getByLabelText(/Technical question/i),
-      "What immediate actions does the feeder trip response procedure require?",
-    );
-    await user.click(screen.getByRole("button", { name: /^Ask$/i }));
+    const composer = await screen.findByRole("textbox");
+    await user.type(composer, "What does SOP-02 require?");
+    await user.click(screen.getByRole("button", { name: /Send/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/Confirm the trip on the monitoring screen/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/Grounded & Cited/i)).toBeInTheDocument();
-
-    // Click citation chip -> opens source drawer with exact snippet and page
-    await user.click(screen.getByRole("button", { name: /SOP-02/i }));
-    expect(screen.getByRole("region", { name: /Citation source details/i })).toBeInTheDocument();
-    expect(screen.getByText(/Page 1/i)).toBeInTheDocument();
-    expect(screen.getByText(/note the protection relay indication/i)).toBeInTheDocument();
-
-    // Feedback requires confirmation before recording
-    await user.click(screen.getByRole("button", { name: /^Helpful$/i }));
-    expect(screen.getByRole("alertdialog", { name: /Confirm feedback/i })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /^Confirm$/i }));
-    expect(screen.getByText(/Feedback recorded/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Confirm the trip on the monitoring screen/i)).toBeInTheDocument();
+    expect(screen.getByText(/GridSense knowledge base/i)).toBeInTheDocument();
   });
 
-  it("renders a distinct refusal state with zero citations when out of scope", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          answer: "I cannot find sufficient evidence in the current GridSense procedures.",
-          refused: true,
-          reason: "Question appears outside the scope of the current GridSense corpus.",
-          index_version: "knowledge-idx-v1",
-          citations: [],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json", "X-Request-ID": "req-2" } },
-      ),
-    );
+  it("displays an error alert when skills fail to load on 401", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/skills")) {
+        return json({ code: "unauthorized", message: "Missing or invalid bearer token", request_id: "req-auth-401" }, 401, "req-auth-401");
+      }
+      if (url.endsWith("/api/v1/chat/history")) return json({ messages: [] });
+      return json({});
+    });
 
     renderWithQuery(<KnowledgeAssistant />);
-    await user.click(screen.getByLabelText(/Stream \(SSE\)/i));
-    await user.type(screen.getByLabelText(/Technical question/i), "Who will win the election?");
-    await user.click(screen.getByRole("button", { name: /^Ask$/i }));
 
-    await waitFor(() => {
-      expect(screen.getByText(/Refused · Insufficient Evidence/i)).toBeInTheDocument();
-    });
-    expect(screen.getByText(/outside the scope/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Sources \(/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Could not load Agentic skills/i)).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /Document corpus/i })).not.toBeInTheDocument();
   });
 
-  it("displays readable error message and request ID on 401/503 failures", async () => {
+  it("lists current and superseded documents in the Document corpus tab", async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          code: "unauthorized",
-          message: "Missing or invalid bearer token",
-          request_id: "req-auth-401",
-        }),
-        { status: 401, headers: { "Content-Type": "application/json", "X-Request-ID": "req-auth-401" } },
-      ),
-    );
-
-    renderWithQuery(<KnowledgeAssistant />);
-    await user.click(screen.getByLabelText(/Stream \(SSE\)/i));
-    await user.type(screen.getByLabelText(/Technical question/i), "What is SOP-02?");
-    await user.click(screen.getByRole("button", { name: /^Ask$/i }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("alert")).toBeInTheDocument();
-    });
-    expect(screen.getByText(/Sign in required/i)).toBeInTheDocument();
-    expect(screen.getByText(/req-auth-401/i)).toBeInTheDocument();
-  });
-
-  it("lists current and superseded documents in the Document Corpus tab", async () => {
-    const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/skills")) return json(fullSkills);
+      if (url.endsWith("/api/v1/chat/history")) return json({ messages: [] });
+      if (url.endsWith("/api/v1/documents")) {
+        return json({
           items: [
-            {
-              doc_id: "SOP-02",
-              title: "Feeder Trip Response",
-              version: "2.0",
-              effective: "2024-06-01",
-              status: "current",
-              chunk_count: 5,
-            },
-            {
-              doc_id: "SOP-02",
-              title: "Feeder Trip Response",
-              version: "1.0",
-              effective: "2023-01-01",
-              status: "superseded",
-              chunk_count: 4,
-            },
+            { doc_id: "SOP-02", title: "Feeder Trip Response", version: "2.0", effective: "2024-06-01", status: "current", chunk_count: 5 },
+            { doc_id: "SOP-02", title: "Feeder Trip Response", version: "1.0", effective: "2023-01-01", status: "superseded", chunk_count: 4 },
           ],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json", "X-Request-ID": "req-docs" } },
-      ),
-    );
+        });
+      }
+      return json({});
+    });
 
     renderWithQuery(<KnowledgeAssistant />);
-    await user.click(screen.getByRole("tab", { name: /Document Corpus/i }));
+    const docsTab = await screen.findByRole("tab", { name: /Document corpus/i });
+    await user.click(docsTab);
 
     await waitFor(() => {
       expect(screen.getByText(/v2.0/i)).toBeInTheDocument();
