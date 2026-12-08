@@ -31,6 +31,9 @@ class LLMClient(Protocol):
     def generate(self, system_prompt: str, user_prompt: str) -> LLMResponse:
         ...
 
+    def generate_text(self, system_prompt: str, user_prompt: str) -> LLMResponse:
+        ...
+
 
 class OpenAICompatibleLLMClient:
     """Client for GroqCloud (https://api.groq.com/openai/v1) or any OpenAI-compatible endpoint."""
@@ -49,20 +52,21 @@ class OpenAICompatibleLLMClient:
         self.provider = provider
         self.timeout = timeout
 
-    def generate(self, system_prompt: str, user_prompt: str) -> LLMResponse:
+    def _complete(self, system_prompt: str, user_prompt: str, *, json_mode: bool) -> LLMResponse:
         if not self.api_key:
-            raise RuntimeError("LLM_API_KEY is not configured")
+            raise RuntimeError("GROQ_API_KEY is not configured")
 
         payload = {
             "model": self.model,
             "temperature": config.LLM_TEMPERATURE,
             "max_tokens": config.LLM_MAX_TOKENS,
-            "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
         }
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -95,6 +99,14 @@ class OpenAICompatibleLLMClient:
             prompt_tokens=int(usage.get("prompt_tokens", 0)),
             completion_tokens=int(usage.get("completion_tokens", 0)),
         )
+
+    def generate(self, system_prompt: str, user_prompt: str) -> LLMResponse:
+        """Generate JSON for the citation-verification RAG pipeline."""
+        return self._complete(system_prompt, user_prompt, json_mode=True)
+
+    def generate_text(self, system_prompt: str, user_prompt: str) -> LLMResponse:
+        """Generate plain conversational text for the authenticated chat endpoint."""
+        return self._complete(system_prompt, user_prompt, json_mode=False)
 
 
 class DeterministicStubLLMClient:
@@ -166,9 +178,24 @@ class DeterministicStubLLMClient:
             provider=self.provider,
         )
 
+    def generate_text(self, system_prompt: str, user_prompt: str) -> LLMResponse:
+        return LLMResponse(
+            content="Groq chat is unavailable because GROQ_API_KEY is not configured. I can still answer from the indexed GridSense knowledge base and the skills available to your account.",
+            model=self.model,
+            provider=self.provider,
+        )
+
 
 def build_llm_client() -> LLMClient:
     """Create the configured LLM client; falls back to stub only when explicitly requested or key absent."""
+    if config.GROQ_API_KEY:
+        return OpenAICompatibleLLMClient(
+            api_key=config.GROQ_API_KEY,
+            base_url=config.LLM_BASE_URL,
+            model=config.LLM_MODEL,
+            provider="groq",
+            timeout=config.LLM_TIMEOUT_SECONDS,
+        )
     provider = config.LLM_PROVIDER.lower()
     if provider == "stub" or not config.LLM_API_KEY:
         return DeterministicStubLLMClient()

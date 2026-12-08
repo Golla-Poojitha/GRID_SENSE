@@ -47,9 +47,15 @@ RERANKER_MODEL = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-
 EMBEDDING_BACKEND = os.getenv("EMBEDDING_BACKEND", "sentence_transformers")
 
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "groq")  # "groq" | "openai" | "stub"
-LLM_API_KEY = os.getenv("LLM_API_KEY", "")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+LLM_API_KEY = os.getenv("LLM_API_KEY", "") or GROQ_API_KEY
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "https://api.groq.com/openai/v1")
 LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "25.0"))
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "600"))
+
+# Internal GridSense APIs used by the authenticated model-report skill.
+FORECAST_API_URL = os.getenv("FORECAST_API_URL", "http://127.0.0.1:8002")
+ANOMALY_API_URL = os.getenv("ANOMALY_API_URL", "http://127.0.0.1:8001")
+CHAT_DB_PATH = Path(os.getenv("CHAT_DB_PATH", str(INDEX_DIR / "chat_history.sqlite3")))

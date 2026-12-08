@@ -23,7 +23,7 @@ BASE_ROLE_PERMISSIONS: dict[str, set[str]] = {
         "forecast:read", "anomaly:read", "anomaly:feedback", "operations:use", "operations:approve",
         "knowledge:ask",
     },
-    "planner": {"forecast:read"},
+    "planner": {"forecast:read", "knowledge:ask"},
     "engineer": {"knowledge:ask", "knowledge:read"},
 }
 ALLOWED_PERMISSIONS = set().union(*BASE_ROLE_PERMISSIONS.values())
@@ -90,7 +90,14 @@ def issue_downstream_token(user: dict[str, Any], service_role: str) -> str:
     if len(secret) < 32:
         raise _http_error(503, "auth_not_configured", "JWT signing secret is not configured")
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=DOWNSTREAM_TTL_SECONDS)
-    claims = {"sub": user["username"], "role": service_role, "exp": expires_at, "gateway": True}
+    claims = {
+        "sub": user["username"],
+        "role": service_role,
+        "role_name": user.get("role_name", service_role),
+        "permissions": user.get("permissions", sorted(BASE_ROLE_PERMISSIONS.get(service_role, set()))),
+        "exp": expires_at,
+        "gateway": True,
+    }
     return jwt.encode(claims, secret, algorithm="HS256")
 
 
@@ -157,9 +164,27 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
     elif route in {"/api/v1/triage", "/api/v1/briefing"} or route.startswith(("/api/v1/runs", "/api/v1/complaints")):
         required = "operations:approve" if route.endswith("/approve") else "operations:use"
         service_role = "operator"
+    elif route == "/api/v1/chat":
+        required = "knowledge:ask"
+        service_role = user["role"]
+    elif route == "/api/v1/chat/events" or route.startswith("/api/v1/chat/history"):
+        permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
+        chat_permissions = {"knowledge:ask", "knowledge:read", "forecast:read", "anomaly:read", "operations:use", "rawdata:manage"}
+        if not permissions.intersection(chat_permissions):
+            raise _http_error(403, "forbidden", "Your role has no assistant chat history")
+        return user["role"]
+    elif route == "/api/v1/skills":
+        permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
+        skill_permissions = {"knowledge:ask", "knowledge:read", "forecast:read", "anomaly:read", "operations:use", "rawdata:manage"}
+        if not permissions.intersection(skill_permissions):
+            raise _http_error(403, "forbidden", "Your role has no assistant skills")
+        return user["role"]
+    elif route == "/api/v1/reports/models":
+        required = {"forecast:read", "anomaly:read"}
+        service_role = "operator"
     elif route.startswith("/api/v1/ask"):
         required = "knowledge:ask"
-        service_role = "engineer" if user.get("role") == "engineer" else "operator"
+        service_role = user["role"]
     elif route.startswith("/api/v1/documents"):
         if method.upper() == "POST":
             required, service_role = "knowledge:manage", "admin"
@@ -169,6 +194,11 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
     else:
         raise _http_error(403, "forbidden", "This API route is not available through the gateway")
     permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
-    if required not in permissions:
+    missing_permission = (
+        not required.issubset(permissions)
+        if isinstance(required, set)
+        else required not in permissions
+    )
+    if missing_permission:
         raise _http_error(403, "forbidden", "Your role cannot access this resource")
     return service_role

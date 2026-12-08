@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import re
 from pathlib import Path
 
@@ -54,7 +56,33 @@ def ingest_document(
         "doc_type": body.doc_type,
     }
 
-    if body.content_base64:
+    if body.csv_base64:
+        try:
+            raw_bytes = base64.b64decode(body.csv_base64, validate=True)
+            if len(raw_bytes) > 5_000_000:
+                raise ValueError("CSV exceeds 5 MB limit")
+            csv_text = raw_bytes.decode("utf-8-sig")
+            reader = csv.DictReader(io.StringIO(csv_text, newline=""))
+            if not reader.fieldnames or len(reader.fieldnames) > 100:
+                raise ValueError("CSV must contain between 1 and 100 columns")
+            rows = []
+            for number, row in enumerate(reader, start=2):
+                if number > 10_002:
+                    raise ValueError("CSV exceeds 10,000 data rows")
+                rows.append(" | ".join(f"{key}: {value or ''}" for key, value in row.items() if key))
+            if not rows:
+                raise ValueError("CSV must contain at least one data row")
+            text = "CSV columns: " + ", ".join(reader.fieldnames) + "\n\n" + "\n".join(rows)
+        except (ValueError, UnicodeDecodeError, csv.Error) as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid CSV: {exc}")
+        parsed = parse_plain_text(
+            text=text, doc_id=doc_id,
+            title=body.title or (body.csv_filename or "Uploaded data"),
+            version=body.version, effective=body.effective, status=body.status,
+            doc_type="DATA",
+        )
+        parsed.source_file = Path(body.csv_filename or f"{doc_id}.csv").name
+    elif body.content_base64:
         try:
             raw_bytes = base64.b64decode(body.content_base64, validate=True)
         except Exception:

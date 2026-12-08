@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from typing import Any, Iterator
 
@@ -47,6 +48,21 @@ def answer_question(
                 "prompt_version": config.PROMPT_VERSION,
                 "model": llm.model,
                 "retrieval_mode": retrieval_mode,
+            }
+
+        # Stable product-capability questions need no corpus retrieval and must not be refused
+        # simply because they do not mention a procedure. Avoid guessing about live system state.
+        if re.search(r"\b(what can you do|what are you|who are you|how do you work|your capabilities)\b", question, re.I):
+            ASK_REQUESTS.labels(outcome="answered").inc()
+            return {
+                "answer": "I am GridSense's assistant. I answer questions from the indexed GridSense knowledge base, help assess forecast and anomaly results, prepare operations triage for human approval, and generate model-aware reports. Administrators can index CSV data and access additional management skills. Available skills follow your signed-in role; I cannot bypass service permissions or approval gates.",
+                "refused": False,
+                "reason": "",
+                "citations": [],
+                "index_version": store.index_version,
+                "prompt_version": config.PROMPT_VERSION,
+                "model": "deterministic-capability-response",
+                "retrieval_mode": "assistant_capabilities",
             }
 
         # 2. Hybrid retrieval + reranking (pre-filtered to current documents by default)
