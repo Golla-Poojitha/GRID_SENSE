@@ -5,4 +5,6 @@ index/
 tests/
 eval/
 *.md
+!docs/
+!docs/*.md
 .env

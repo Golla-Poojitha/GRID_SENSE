@@ -1,4 +1,4 @@
-"""CLI script to ingest data/raw/documents/*.pdf and persist the FAISS + BM25 hybrid index."""
+"""Ingest operating PDFs and curated Agentic Markdown guides into the FAISS + BM25 hybrid index."""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core import config
 from app.repositories.embedder import build_embedder
 from app.repositories.index_store import HybridIndexStore
+from app.services.curated_docs import seed_curated_documents
 
 
 def main() -> None:
@@ -23,6 +24,7 @@ def main() -> None:
         chunk_overlap_tokens=config.CHUNK_OVERLAP_TOKENS,
     )
     store.build_from_dir(config.DOCS_DIR)
+    seed_curated_documents(store)
     store.save()
     print(
         json.dumps(

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useBriefing, useComplaints, useRuns, useTriage } from "./api";
+import { useBriefing, useComplaints, useRuns, useTickets, useTriage } from "./api";
 import RunViewer from "./RunViewer";
 import { EmptyState, ErrorState, LoadingState } from "./StateViews";
 import type { ComplaintItem, Run, RunStatus } from "./types";
@@ -98,13 +98,17 @@ function ComplaintInbox({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
   </section>;
 }
 
-function RunsList({ selectedRunId, onSelect }: { selectedRunId: string | null; onSelect: (id: string) => void }) {
-  const [status, setStatus] = useState<RunStatus | "all">("all");
+function RunsList({ selectedRunId, status, onStatusChange, onSelect }: {
+  selectedRunId: string | null; status: RunStatus | "all";
+  onStatusChange: (status: RunStatus | "all") => void; onSelect: (id: string) => void;
+}) {
   const query = useRuns(status);
   const runs = [...(query.data?.items ?? [])].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return <section className="ops-panel" aria-labelledby="runs-heading">
     <div className="ops-panel-heading"><div><span className="ops-eyebrow">Triage activity</span><h2 id="runs-heading">Runs</h2></div>
-      <label className="ops-filter">Status <select value={status} onChange={(event) => setStatus(event.target.value as RunStatus | "all")}>
+      <button className="ops-button ops-button-subtle" type="button" disabled={query.isFetching}
+        onClick={() => void query.refetch()}>{query.isFetching ? "Refreshing…" : "Refresh"}</button>
+      <label className="ops-filter">Status <select value={status} onChange={(event) => onStatusChange(event.target.value as RunStatus | "all")}>
         {filters.map((filter) => <option key={filter.value} value={filter.value}>{filter.label}</option>)}
       </select></label></div>
     {query.isPending && <LoadingState label="Loading runs…" />}
@@ -118,6 +122,27 @@ function RunsList({ selectedRunId, onSelect }: { selectedRunId: string | null; o
       {run.ticket_id && <span>Ticket <strong>{run.ticket_id}</strong></span>}
       {run.escalation_reason && <span className="ops-escalation-inline">{run.escalation_reason}</span>}
     </button>)}</div>}
+  </section>;
+}
+
+function TicketsList({ onOpenRun }: { onOpenRun: (id: string) => void }) {
+  const query = useTickets();
+  const tickets = query.data?.items ?? [];
+  return <section className="ops-panel" aria-labelledby="tickets-heading">
+    <div className="ops-panel-heading"><div><span className="ops-eyebrow">Approved work</span><h2 id="tickets-heading">Tickets</h2></div>
+      <span className="ops-muted">{query.data ? `${tickets.length} tickets` : ""}</span>
+      <button className="ops-button ops-button-subtle" type="button" disabled={query.isFetching}
+        onClick={() => void query.refetch()}>{query.isFetching ? "Refreshing…" : "Refresh"}</button></div>
+    {query.isPending && <LoadingState label="Loading tickets…" />}
+    {query.isError && <ErrorState error={query.error} onRetry={() => void query.refetch()} />}
+    {query.isSuccess && tickets.length === 0 && <EmptyState>Tickets appear here after a triage is approved.</EmptyState>}
+    {query.isSuccess && tickets.length > 0 && <div className="ops-table-scroll"><table className="ops-table">
+      <thead><tr><th>Ticket</th><th>Run</th><th>Status</th><th>Priority</th><th>Approved by</th><th>Created</th></tr></thead>
+      <tbody>{tickets.map((ticket) => <tr key={ticket.ticket_id}><td><strong>{ticket.ticket_id}</strong></td>
+        <td>{ticket.run_available ? <button className="ops-link-button" type="button" onClick={() => onOpenRun(ticket.run_id)}>{ticket.run_id}</button> : ticket.run_id}</td>
+        <td><StatusBadge status={ticket.status} /></td><td>{ticket.priority?.toFixed(3) ?? "—"}</td>
+        <td>{ticket.approved_by}</td><td>{displayTime(ticket.created_at)}</td></tr>)}</tbody>
+    </table></div>}
   </section>;
 }
 
@@ -141,14 +166,16 @@ function BriefingPanel() {
 
 export default function OperationsConsole() {
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [runStatus, setRunStatus] = useState<RunStatus | "all">("all");
   return <main className="ops-page">
     <header className="ops-page-heading"><div><span className="ops-eyebrow">Control room</span><h1>Operations</h1>
       <p>Review complaint triage, evidence, and draft plans before approving work.</p></div></header>
     <BriefingPanel />
     <div className="ops-workspace">
       <div className="ops-left-column"><ComplaintInbox onOpenRun={setSelectedRunId} />
-        <RunsList selectedRunId={selectedRunId} onSelect={setSelectedRunId} /></div>
-      <RunViewer runId={selectedRunId} />
+        <RunsList selectedRunId={selectedRunId} status={runStatus} onStatusChange={setRunStatus} onSelect={setSelectedRunId} />
+        <TicketsList onOpenRun={setSelectedRunId} /></div>
+      <RunViewer runId={selectedRunId} onDeleted={() => setSelectedRunId(null)} onDecisionSuccess={() => setRunStatus("all")} />
     </div>
   </main>;
 }

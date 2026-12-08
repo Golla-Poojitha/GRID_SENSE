@@ -1,6 +1,6 @@
 # services/knowledge — GridSense Knowledge (GenAI & Hybrid RAG)
 
-Grounded retrieval-augmented generation service over GridSense operating procedures, standards, and maintenance guides (`data/raw/documents/*.pdf`).
+Grounded retrieval-augmented generation service over GridSense operating procedures, standards, and maintenance guides (`data/raw/documents/*.pdf`) plus maintained Agentic Operations and Safety Markdown guides (`services/knowledge/docs/*.md`).
 
 ## Architecture
 - **Ingestion (`app/services/parser.py`, `app/services/chunker.py`):** PyMuPDF page-level extraction with repeated header/footer removal, hyphenation repair, Markdown table preservation (`GUIDE-01`), lifecycle metadata (`current` vs. `superseded`), and structure-aware section/clause chunking.
@@ -12,17 +12,19 @@ Grounded retrieval-augmented generation service over GridSense operating procedu
   - Wraps user question and retrieved passages in XML untrusted-data delimiters.
   - Deterministically verifies every citation resolves to a retrieved current passage and lexically supports the answer before returning or streaming via SSE.
 - **LLM Abstraction (`app/services/llm_client.py`):** OpenAI-compatible client configured for **GroqCloud** (`openai/gpt-oss-20b`) with explicit timeouts and 429 backoff, plus a clearly labelled `DeterministicStubLLMClient` for offline CI tests.
-- **Agentic skills (`app/api/v1/ask.py`, `console/src/features/knowledge/AgenticSkillsPanel.tsx`):** a permission-filtered skill catalog calls named Forecast, Anomaly, Platform, and Operations APIs. The LLM may explain retrieved evidence and API results, but it cannot choose arbitrary tools, upload a local path, or bypass a service permission.
+- **Agentic skills (`app/api/v1/ask.py`, `app/services/skill_runtime.py`, `console/src/features/knowledge/AgenticSkillsPanel.tsx`):** a permission-filtered skill catalog calls named Forecast, Anomaly, Platform, and Operations APIs. Operations triage asks for a clear issue and resolvable meter/area when missing; review loads current API evidence, and approve/reject requires a separate run-specific yes/no confirmation. Admin and Operator permissions come from the signed-in JWT and are rechecked by the gateway. The LLM may explain retrieved evidence and API results, but it cannot choose arbitrary tools, upload a local path, or bypass a service permission.
 - **Dataset ingestion:** admins with `rawdata:manage` upload `meter_readings_raw_*.csv[.gz]` through the existing Platform multipart API. Platform performs content-hash deduplication, stores Bronze data, and queues challenger training; this is separate from indexing a CSV as a Knowledge document.
 - **Reports:** the model report joins live Forecast summary/model metadata and Anomaly findings/model metadata. Results retain each source model version and include a caution that anomaly ranks are inspection signals, not proof of theft.
 - **Operations:** triage creates a reviewable Agent run. Ticket creation or rejection remains a separate explicit decision request, checked against the signed-in actor and recorded by the Agent service.
+- **Maintained Agentic guides:** `docs/AGENTIC-OPS-01.md` documents skill commands, required triage details, review, approval, rejection, and deletion. `docs/AGENTIC-SAFE-01.md` defines the strict RBAC, grounding, approval, prompt-injection, and secret-handling guardrails. Startup seeds these current docs into the persistent hybrid index, and Agentic operations skills retrieve cited runbook guidance before actions.
+- **Triage deletion:** Admins and Operators can soft-delete a run from the Operations UI. The run leaves active views, while audit history and any existing ticket remain.
 - **Chat:** `/app/repositories/chat_store.py` stores each account's transcript in SQLite under the persistent `knowledge-index` volume. History is isolated by JWT subject, survives sign-out/restart, and can be deleted by that account.
 
 ## Quickstart (Windows PowerShell, from `services/knowledge`)
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python scripts/ingest.py                                      # parse 9 PDFs -> services/knowledge/index/
+python scripts/ingest.py                                      # index 9 PDFs + 2 curated Agentic guides -> services/knowledge/index/
 python -m pytest -q                                           # unit, API, guardrail & contract tests
 python eval/run_eval.py --backend sentence_transformers --use-reranker --llm stub
 python -m uvicorn app.main:app --reload --port 8003           # Swagger UI at http://127.0.0.1:8003/docs

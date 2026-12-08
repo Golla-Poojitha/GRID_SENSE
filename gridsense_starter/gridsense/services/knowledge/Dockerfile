@@ -4,6 +4,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DOCS_DIR=/app/data/raw/documents \
+    CURATED_DOCS_DIR=/app/curated-documents \
     INDEX_DIR=/app/index
 
 WORKDIR /app
@@ -15,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements-local.txt
 
 COPY app ./app
 COPY scripts ./scripts
+COPY docs ./curated-documents
 
 RUN mkdir -p /app/index && useradd --create-home --uid 10001 appuser && chown -R appuser /app
 USER appuser

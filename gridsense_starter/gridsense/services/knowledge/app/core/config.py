@@ -17,6 +17,7 @@ load_dotenv(REPO_DIR / ".env")
 
 # ---------------------------------------------------------------- paths
 DOCS_DIR = Path(os.getenv("DOCS_DIR", REPO_DIR / "data" / "raw" / "documents"))
+CURATED_DOCS_DIR = Path(os.getenv("CURATED_DOCS_DIR", REPO_DIR / "services" / "knowledge" / "docs"))
 INDEX_DIR = Path(os.getenv("INDEX_DIR", REPO_DIR / "services" / "knowledge" / "index"))
 
 # ---------------------------------------------------------------- auth & serving

@@ -195,6 +195,11 @@ def test_csv_ingestion_and_skills_default_permissions(client) -> None:
     assert {"knowledge_qa", "forecast_assessment", "anomaly_assessment", "operations_triage"} <= skill_ids
     assert "csv_ingestion" not in skill_ids
 
+    admin_skills = {s["id"] for s in client.get("/api/v1/skills", headers=auth_headers(role="admin")).json()["skills"]}
+    assert {"operations_triage", "operations_approve", "csv_ingestion"} <= admin_skills
+    planner_skills = {s["id"] for s in client.get("/api/v1/skills", headers=auth_headers(role="planner")).json()["skills"]}
+    assert not {"operations_triage", "operations_approve"} & planner_skills
+
 
 def test_indirect_prompt_injection_inside_document_is_neutralized(client) -> None:
     from app.services.verifier import compute_faithfulness, sanitize_untrusted_passage

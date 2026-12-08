@@ -16,6 +16,7 @@ from app.repositories.embedder import build_embedder, build_reranker
 from app.repositories.chat_store import ChatStore
 from app.repositories.index_store import HybridIndexStore
 from app.services.llm_client import build_llm_client
+from app.services.curated_docs import seed_curated_documents
 
 
 @asynccontextmanager
@@ -35,8 +36,10 @@ async def lifespan(app: FastAPI):
     if not store.load():
         # Auto-build from DOCS_DIR on first boot so `docker compose up` requires zero manual steps
         store.build_from_dir(config.DOCS_DIR)
-        if store.is_ready:
-            store.save()
+    if store.is_ready:
+        # Keep maintained Agentic skills guidance in the same hybrid index as the operating PDFs.
+        seed_curated_documents(store)
+        store.save()
 
     app.state.embedder = embedder
     app.state.reranker = reranker

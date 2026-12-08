@@ -24,6 +24,15 @@ SKILL_PERMISSION = {
     "csv_ingestion": {"rawdata:manage"},
 }
 
+_TRIAGE_INTENT = re.compile(
+    r"\b(?:prepare|start|create|open|submit|begin)\b.{0,60}\btriage\b|\btriage\s+(?:this|the|complaint)\b",
+    re.I,
+)
+_METER_ID = re.compile(r"\bM\d{6}\b", re.I)
+_AREA_FIELD = re.compile(r"\b(?:area|location)\s*(?:is|:)\s*([^\n,;]+)", re.I)
+_AREA_PHRASE = re.compile(r"\b(?:at|in)\s+([A-Za-z][A-Za-z .'-]{1,55})", re.I)
+_RUN_ID = re.compile(r"\bRUN-[0-9a-f]{12}\b", re.I)
+
 
 def _gateway_call(request: Request, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
     """Call a fixed gateway API with the caller's token so RBAC is rechecked downstream."""
@@ -55,8 +64,206 @@ def _feeder_filter(query: str) -> str | None:
     return f"F{int(match.group(1) or match.group(2)):02d}" if match else None
 
 
-def execute_active_skills(request: Request, query: str, active: list[str], user: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _operation_runbook(request: Request) -> dict[str, Any]:
+    """Retrieve cited workflow guidance from the maintained, versioned runbook document."""
+    index = getattr(request.app.state, "index_store", None)
+    llm = getattr(request.app.state, "llm_client", None)
+    if index is None or not index.is_ready or llm is None:
+        return {"available": False, "answer": "The indexed operations runbook is not ready.", "citations": []}
+    try:
+        answer = answer_question(
+            store=index,
+            llm=llm,
+            question=("How should an authorized Admin or Operator prepare a grounded triage, collect missing details, "
+                      "review the run, confirm approval or rejection, and delete a triage?"),
+            filters={"doc_id": "AGENTIC-OPS-01"},
+            reranker=getattr(request.app.state, "reranker", None),
+        )
+    except Exception:
+        # Operations writes fail closed if their maintained guidance cannot be retrieved.
+        return {"available": False, "answer": "The indexed operations runbook could not be verified.", "citations": []}
+    citations = [
+        {"document": c.get("document", "Agentic Operations Skills Runbook"), "page": c.get("page", 1)}
+        for c in answer.get("citations", [])
+    ]
+    return {"available": bool(citations) and not answer.get("refused"),
+            "answer": answer.get("answer", ""), "citations": citations}
+
+
+def _clear_workflow(workflow: dict[str, Any]) -> None:
+    workflow.clear()
+
+
+def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: dict[str, Any],
+                  guidance: dict[str, Any]) -> dict[str, Any] | None:
+    saved = workflow.get("kind") == "triage"
+    phase = workflow.get("phase") if saved else None
+    collecting = phase == "collecting_details"
+    if not _TRIAGE_INTENT.search(query) and not collecting:
+        return None
+    if not guidance.get("available"):
+        return {"state": "guide_unavailable", "message": "The current operations runbook could not be verified; no triage was created."}
+
+    if re.fullmatch(r"\s*cancel\s*", query, re.I):
+        _clear_workflow(workflow)
+        return {"state": "cancelled", "message": "Triage preparation cancelled. No run was created."}
+
+    initial = re.sub(
+        r"^\s*(?:please\s+)?(?:prepare|start|create|open|submit|begin)\s+(?:a\s+|an\s+|new\s+)?(?:operations?\s+)?triage(?:\s+(?:for|about))?\s*[:\-]?\s*",
+        "", query, flags=re.I,
+    ) if not collecting else query
+    previous_text = str(workflow.get("text", "")) if collecting else ""
+    complaint_text = "\n".join(part.strip() for part in (previous_text, initial) if part.strip())
+    meter = _METER_ID.search(initial) or _METER_ID.search(complaint_text)
+    area_match = (_AREA_FIELD.search(initial) or _AREA_PHRASE.search(initial)
+                  or _AREA_FIELD.search(complaint_text) or _AREA_PHRASE.search(complaint_text))
+    area = area_match.group(1).strip().rstrip(" .") if area_match else ""
+    area = re.sub(r"\s+(?:meter\s+id|consumer\s+ref)\s*[:=]?.*$", "", area, flags=re.I).strip()
+
+    issue_text = re.sub(r"\b(?:M\d{6}|C\d{5})\b", " ", complaint_text, flags=re.I)
+    issue_text = re.sub(r"\b(?:area|location)\s*(?:is|:)\s*[^\n,;]+", " ", issue_text, flags=re.I)
+    issue_text = re.sub(r"\b(?:at|in)\s+[A-Za-z][A-Za-z .'-]{1,55}", " ", issue_text, flags=re.I)
+    issue_text = re.sub(r"\b(?:prepare|start|create|open|submit|begin|operations?|triage|please|for|about)\b", " ", issue_text, flags=re.I)
+    issue_words = re.findall(r"[A-Za-z]{2,}", issue_text)
+    has_issue = len(issue_words) >= 2
+    missing: list[str] = []
+    if not has_issue:
+        missing.append("what happened (a clear complaint or safety issue)")
+    if not meter and not area:
+        missing.append("a known meter ID (for example M000105) or exact known area")
+    if missing:
+        workflow.update({"kind": "triage", "phase": "collecting_details", "text": complaint_text})
+        return {
+            "state": "needs_clarification",
+            "question": "Before I create a triage, please provide " + " and ".join(missing) + ". You can reply with both details in one message, or type cancel.",
+            "missing": missing,
+        }
+
+    issue_text = re.sub(r"\s+", " ", issue_text).strip(" ,.;:-")
+    payload: dict[str, Any] = {"text": issue_text, "channel": "assistant"}
+    if meter:
+        payload["consumer_ref"] = meter.group(0).upper()
+    if area:
+        payload["area_text"] = area
+    run = _gateway_call(request, "POST", "/api/v1/triage", payload)
+    status = run.get("status")
+    if status == "pending_approval":
+        workflow.clear()
+        workflow.update({"kind": "triage", "phase": "awaiting_review", "run_id": run.get("run_id")})
+    elif status == "escalated" and re.search(r"(unmatched|ambiguous|conflict|unclear)", str(run.get("escalation_reason", "")), re.I):
+        workflow.update({"kind": "triage", "phase": "collecting_details", "text": complaint_text})
+        reason = str(run.get("escalation_reason", ""))
+        question = ("The Operations Agent escalated that run because the location could not be resolved. "
+                    "Please provide a valid meter ID (for example M000105) or the exact known area name, then I can prepare a new triage.")
+        if re.search(r"unclear", reason, re.I):
+            question = "The Operations Agent escalated that run because the complaint was unclear. Please clarify what happened and include a known meter ID or exact area before I prepare a new triage."
+        return {"state": "escalated_needs_clarification", "run": run, "question": question,
+                "runbook": guidance}
+    else:
+        _clear_workflow(workflow)
+    follow_up = ""
+    if status == "pending_approval":
+        follow_up = (
+            "Would you like to review this run now? Activate the Review and approve operation run skill and reply YES. "
+            "Reviewing does not approve it; you must separately choose approve or reject and confirm YES."
+            if "operations:approve" in set(user.get("permissions", [])) else
+            "This run is in the shared Pending approval queue for an authorized Admin or Operator to review in Operations."
+        )
+    return {"state": "created", "run": run,
+            "message": "The Operations Agent returned this triage result.",
+            "question": follow_up or None,
+            "runbook": guidance}
+
+
+def _format_pending(items: list[dict[str, Any]]) -> str:
+    if not items:
+        return "There are no runs pending approval right now."
+    return "Pending operation runs:\n" + "\n".join(
+        f"- {item.get('run_id')}: status {item.get('status')}, priority {item.get('priority_score', 'not available')}"
+        for item in items
+    ) + "\nTo review one, say `Review RUN-...`."
+
+
+def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow: dict[str, Any],
+                    guidance: dict[str, Any]) -> dict[str, Any] | None:
+    if not guidance.get("available"):
+        return {"state": "guide_unavailable", "message": "The current operations runbook could not be verified; no decision was made."}
+    normalized = query.strip()
+    lower = normalized.lower()
+
+    if lower in {"no", "cancel"} and workflow.get("kind") == "triage" and workflow.get("phase") in {
+        "awaiting_review", "awaiting_decision", "awaiting_confirmation",
+    }:
+        phase = workflow.get("phase")
+        if phase == "awaiting_confirmation":
+            workflow.update({"phase": "awaiting_decision", "decision": None})
+            return {"state": "kept_pending", "message": f"No decision was submitted. Run {workflow.get('run_id')} remains pending."}
+        _clear_workflow(workflow)
+        return {"state": "cancelled", "message": "No triage review or decision was submitted."}
+
+    if lower in {"yes", "y"} and workflow.get("kind") == "triage" and workflow.get("phase") == "awaiting_review":
+        run_id = str(workflow.get("run_id", ""))
+        detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+        if detail.get("status") != "pending_approval":
+            _clear_workflow(workflow)
+            return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
+                    "message": "This run is no longer pending. No decision was submitted."}
+        workflow["phase"] = "awaiting_decision"
+        return {"state": "reviewed", "detail": detail,
+                "message": "Review this API-backed plan. Reply `approve` or `reject`; I will ask for a final yes/no confirmation before submitting."}
+
+    run_match = _RUN_ID.search(normalized)
+    decision_match = re.match(r"\s*(approve|reject)\b", normalized, re.I)
+    if decision_match and (run_match or workflow.get("phase") == "awaiting_decision"):
+        decision = decision_match.group(1).lower()
+        run_id = run_match.group(0).upper() if run_match else str(workflow.get("run_id", ""))
+        detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+        if detail.get("status") != "pending_approval":
+            _clear_workflow(workflow)
+            return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
+                    "message": "This run is not pending approval, so no decision was submitted."}
+        workflow.update({"kind": "triage", "phase": "awaiting_confirmation", "run_id": run_id, "decision": decision})
+        return {"state": "confirm_decision", "run_id": run_id, "decision": decision,
+                "detail": detail,
+                "message": f"Confirm {decision} for {run_id}? Reply exactly yes to submit, or no to leave it pending."}
+
+    if lower in {"yes", "y"} and workflow.get("kind") == "triage" and workflow.get("phase") == "awaiting_confirmation":
+        run_id = str(workflow.get("run_id", ""))
+        decision = workflow.get("decision")
+        detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+        if detail.get("status") != "pending_approval" or decision not in {"approve", "reject"}:
+            _clear_workflow(workflow)
+            return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
+                    "message": "This run is not pending approval, so no decision was submitted."}
+        outcome = _gateway_call(request, "POST", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}/approve", {
+            "decision": decision, "approved_by": str(user.get("sub", "")),
+            "notes": "Confirmed in Agentic Assistant after run review",
+        })
+        _clear_workflow(workflow)
+        return {"state": "decision_submitted", "run": outcome,
+                "message": f"The Operations Agent recorded the {decision} decision."}
+
+    if run_match and re.search(r"\b(review|inspect|show|details?)\b", lower):
+        run_id = run_match.group(0).upper()
+        detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
+        if detail.get("status") != "pending_approval":
+            return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
+                    "message": "This run is not pending approval. No decision is available."}
+        workflow.update({"kind": "triage", "phase": "awaiting_decision", "run_id": run_id})
+        return {"state": "reviewed", "detail": detail,
+                "message": "Review this API-backed plan. Reply `approve` or `reject`; I will ask for a final yes/no confirmation before submitting."}
+
+    if re.search(r"\b(review|pending|list)\b", lower):
+        pending = _gateway_call(request, "GET", "/api/v1/runs?status=pending_approval")
+        return {"state": "pending_list", "items": pending.get("items", []),
+                "message": _format_pending(pending.get("items", [])), "runbook": guidance}
+    return None
+
+
+def execute_active_skills(request: Request, query: str, active: list[str], user: dict[str, Any],
+                          workflow: dict[str, Any] | None = None) -> tuple[dict[str, Any], list[str]]:
     """Run every selected read skill and only execute explicit, authorized operation intents."""
+    workflow = workflow if workflow is not None else {}
     permissions = set(user.get("permissions", []))
     if any(skill not in SKILL_PERMISSION or not SKILL_PERMISSION[skill].issubset(permissions) for skill in active):
         raise HTTPException(status_code=403, detail="One or more active skills are not available to your role")
@@ -102,25 +309,46 @@ def execute_active_skills(request: Request, query: str, active: list[str], user:
         results["model_report"] = _gateway_call(request, "GET", "/api/v1/reports/models")
         sources.append("model_report")
 
-    if "operations_triage" in active and re.search(
-        r"\b(prepare|start|create|open|submit)\s+(?:a\s+|an\s+|this\s+|new\s+)?(?:operations?\s+)?triage\b|^\s*triage\s+(?:this|the|complaint)\b",
-        query, re.I,
-    ):
-        results["operations_triage"] = _gateway_call(request, "POST", "/api/v1/triage", {
-            "text": query, "area_text": None, "channel": "assistant",
-        })
-        sources.append("operations_triage")
+    triage_active = "operations_triage" in active
+    approval_active = "operations_approve" in active
+    workflow_phase = workflow.get("phase") if workflow.get("kind") == "triage" else None
+    triage_requested = triage_active and (
+        bool(_TRIAGE_INTENT.search(query)) or workflow_phase == "collecting_details"
+        or (workflow_phase == "awaiting_review" and query.strip().lower() in {"yes", "y"})
+    )
+    approval_requested = approval_active and (
+        bool(_RUN_ID.search(query)) or bool(re.search(r"\b(approve|reject|review|pending|list)\b", query, re.I))
+        or (workflow_phase in {"awaiting_review", "awaiting_decision", "awaiting_confirmation"}
+            and query.strip().lower() in {"yes", "y", "no", "cancel"})
+    )
+    guidance = _operation_runbook(request) if triage_requested or approval_requested else None
 
-    if "operations_approve" in active:
-        decision = re.search(r"\b(approve|reject)\b", query, re.I)
-        run_id = re.search(r"\b([0-9a-f]{8}-[0-9a-f-]{27,})\b", query, re.I)
-        if decision and run_id:
-            results["operation_decision"] = _gateway_call(request, "POST", f"/api/v1/runs/{run_id.group(1)}/approve", {
-                "decision": decision.group(1).lower(), "approved_by": str(user["username"]),
-                "notes": "Decision explicitly requested in Agentic chat",
-            })
+    if triage_requested and guidance is not None:
+        if workflow_phase == "awaiting_review" and query.strip().lower() in {"yes", "y"} and not approval_active:
+            results["operations_triage"] = {
+                "state": "review_skill_required",
+                "run_id": workflow.get("run_id"),
+                "message": "The run is pending. Activate Review and approve an operation run to load its review details; no decision was made.",
+            }
+            sources.append("operations_triage")
+        elif workflow_phase == "awaiting_review" and query.strip().lower() in {"no", "n", "cancel"}:
+            _clear_workflow(workflow)
+            results["operations_triage"] = {
+                "state": "cancelled", "message": "The review was cancelled. The run remains pending; no decision was made.",
+            }
+            sources.append("operations_triage")
         else:
-            results["pending_operations"] = _gateway_call(request, "GET", "/api/v1/runs?status=pending_approval")
-        sources.append("operations_approve")
+            operation = _triage_skill(request, query, user, workflow, guidance)
+            if operation is not None:
+                results["operations_triage"] = operation
+                results["operations_guidance"] = guidance
+                sources.append("operations_triage")
+
+    if approval_requested and guidance is not None:
+        operation = _approval_skill(request, query, user, workflow, guidance)
+        if operation is not None:
+            results["operations_approve"] = operation
+            results["operations_guidance"] = guidance
+            sources.append("operations_approve")
 
     return results, sources

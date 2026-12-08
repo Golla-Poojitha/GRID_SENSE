@@ -5,6 +5,35 @@ info:
   description: STARTER CONTRACT. The owning squad may add endpoints and fields (additive changes only)
     and must keep what is here.
 paths:
+  /api/v1/tickets:
+    get:
+      summary: List tickets created from approved operation runs
+      description: 'Roles: operator or admin with operations:use through the Platform gateway. Tickets remain visible if their triage is soft-deleted.'
+      parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Tickets ordered by creation time, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketList'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/triage:
     post:
       summary: Start a triage run
@@ -101,6 +130,40 @@ paths:
                 $ref: '#/components/schemas/Error'
         '422':
           description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Remove a triage from active run views
+      description: 'Roles: operator or admin with operations:use through the Platform gateway. Soft-deletes and audits the triage; existing decision and ticket history is retained.'
+      responses:
+        '200':
+          description: Triage hidden from active views and audit entry recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunDeleted'
+        '401':
+          description: No or invalid token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Role not allowed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Run not found or already deleted
           content:
             application/json:
               schema:
@@ -233,6 +296,32 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Run'
+    Ticket:
+      type: object
+      required: [ticket_id, run_id, status, approved_by, created_at, run_available]
+      properties:
+        ticket_id: {type: string}
+        run_id: {type: string}
+        priority: {type: number, nullable: true}
+        status: {type: string}
+        approved_by: {type: string}
+        created_at: {type: string, format: date-time}
+        run_available: {type: boolean}
+    TicketList:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ticket'
+    RunDeleted:
+      type: object
+      required: [run_id, deleted]
+      properties:
+        run_id:
+          type: string
+        deleted:
+          type: boolean
     RunDetail:
       type: object
       properties:

@@ -87,6 +87,38 @@ def test_triage_decision_route_requires_approve_permission(role: str, allowed: b
         assert exc.value.status_code == 403
 
 
+@pytest.mark.parametrize(("role", "allowed"), [
+    ("admin", True),
+    ("operator", True),
+    ("planner", False),
+    ("engineer", False),
+])
+def test_triage_delete_route_requires_operations_access(role: str, allowed: bool) -> None:
+    user = {"username": "test-user", "role": role}
+    if allowed:
+        assert authorize_path("/api/v1/runs/RUN-123", user, method="DELETE") == "operator"
+    else:
+        with pytest.raises(HTTPException) as exc:
+            authorize_path("/api/v1/runs/RUN-123", user, method="DELETE")
+        assert exc.value.status_code == 403
+
+
+@pytest.mark.parametrize(("role", "allowed"), [
+    ("admin", True),
+    ("operator", True),
+    ("planner", False),
+    ("engineer", False),
+])
+def test_ticket_list_requires_operations_access(role: str, allowed: bool) -> None:
+    user = {"username": "test-user", "role": role}
+    if allowed:
+        assert authorize_path("/api/v1/tickets", user, method="GET") == "operator"
+    else:
+        with pytest.raises(HTTPException) as exc:
+            authorize_path("/api/v1/tickets", user, method="GET")
+        assert exc.value.status_code == 403
+
+
 def test_any_permitted_skill_can_open_authenticated_chat() -> None:
     custom_user = {"username": "forecast-reader", "role": "planner", "role_name": "forecast_reader",
                    "permissions": ["forecast:read"]}

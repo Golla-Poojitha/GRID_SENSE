@@ -161,7 +161,7 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
     elif route.startswith("/api/v1/anomalies"):
         required = "anomaly:feedback" if method.upper() == "POST" and route.endswith("/feedback") else "anomaly:read"
         service_role = "operator"
-    elif route in {"/api/v1/triage", "/api/v1/briefing"} or route.startswith(("/api/v1/runs", "/api/v1/complaints")):
+    elif route in {"/api/v1/triage", "/api/v1/briefing", "/api/v1/tickets"} or route.startswith(("/api/v1/runs", "/api/v1/complaints")):
         required = "operations:approve" if route.endswith("/approve") else "operations:use"
         service_role = "operator"
     elif route == "/api/v1/chat":

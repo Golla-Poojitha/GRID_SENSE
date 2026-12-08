@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import HTTPException
 
 from app.services import skill_runtime
+from app.api.v1.chat import _redact_secret_like_output
 
 
 def test_feeder_filter_accepts_feeder_number_and_id() -> None:
@@ -50,3 +51,77 @@ def test_triage_is_not_started_for_a_question_about_triage(monkeypatch) -> None:
     )
     assert calls == []
     assert results == {}
+
+
+def test_triage_asks_for_missing_issue_and_location_then_uses_user_answer(monkeypatch) -> None:
+    calls = []
+    workflow = {}
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _request: {"available": True, "citations": []})
+    monkeypatch.setattr(skill_runtime, "_gateway_call", lambda *args, **kwargs: calls.append((args, kwargs)) or
+                        {"run_id": "RUN-012345abcdef", "status": "pending_approval"})
+    user = {"sub": "op-1", "permissions": ["operations:use", "operations:approve"]}
+
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(), query="Prepare an operations triage", active=["operations_triage"], user=user, workflow=workflow,
+    )
+    assert results["operations_triage"]["state"] == "needs_clarification"
+    assert "what happened" in results["operations_triage"]["question"]
+    assert not calls
+
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(), query="No power at Harbour Road", active=["operations_triage"], user=user, workflow=workflow,
+    )
+    assert results["operations_triage"]["run"]["status"] == "pending_approval"
+    assert workflow == {"kind": "triage", "phase": "awaiting_review", "run_id": "RUN-012345abcdef"}
+    _, method, path, payload = calls[0][0]
+    assert (method, path) == ("POST", "/api/v1/triage")
+    assert payload["area_text"] == "Harbour Road"
+    assert "No power" in payload["text"]
+
+
+def test_triage_review_yes_then_approve_requires_run_specific_confirmation(monkeypatch) -> None:
+    calls = []
+    workflow = {"kind": "triage", "phase": "awaiting_review", "run_id": "RUN-012345abcdef"}
+    detail = {"run_id": "RUN-012345abcdef", "status": "pending_approval", "priority_score": 3.2,
+              "plan": {"ticket_text": "Inspect feeder F01", "crew_recommendation": "C01"}}
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _request: {"available": True, "citations": []})
+
+    def gateway(_request, method, path, body=None):
+        calls.append((method, path, body))
+        if method == "POST":
+            return {"run_id": "RUN-012345abcdef", "status": "approved", "ticket_id": "TKT-1"}
+        return detail
+
+    monkeypatch.setattr(skill_runtime, "_gateway_call", gateway)
+    user = {"sub": "admin-1", "permissions": ["operations:use", "operations:approve"]}
+    result, _ = skill_runtime.execute_active_skills(request=object(), query="yes",
+        active=["operations_approve"], user=user, workflow=workflow)
+    assert result["operations_approve"]["state"] == "reviewed"
+    assert workflow["phase"] == "awaiting_decision"
+    assert not any(method == "POST" for method, _, _ in calls)
+
+    result, _ = skill_runtime.execute_active_skills(request=object(), query="approve",
+        active=["operations_approve"], user=user, workflow=workflow)
+    assert result["operations_approve"]["state"] == "confirm_decision"
+    assert workflow["phase"] == "awaiting_confirmation"
+    assert not any(method == "POST" for method, _, _ in calls)
+
+    result, _ = skill_runtime.execute_active_skills(request=object(), query="yes",
+        active=["operations_approve"], user=user, workflow=workflow)
+    assert result["operations_approve"]["run"]["ticket_id"] == "TKT-1"
+    assert calls[-1] == ("POST", "/api/v1/runs/RUN-012345abcdef/approve", {
+        "decision": "approve", "approved_by": "admin-1", "notes": "Confirmed in Agentic Assistant after run review",
+    })
+    assert workflow == {}
+
+
+def test_chat_output_redacts_api_keys_and_secret_assignments() -> None:
+    reply = _redact_secret_like_output(
+        "Key gsk_abcdefghijklmnopqrstuvwxyz012345, JWT_SECRET=do-not-show, API_KEY: custom-value, "
+        "AWS AKIA1234567890ABCDEF"
+    )
+    assert "gsk_" not in reply
+    assert "do-not-show" not in reply
+    assert "custom-value" not in reply
+    assert "AKIA" not in reply
+    assert reply.count("[redacted secret]") == 4

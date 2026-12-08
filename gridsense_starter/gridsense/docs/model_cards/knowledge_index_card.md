@@ -5,12 +5,12 @@
 **Purpose and intended users:** Provide control-room operators, field engineers, and the Operations Agent with fast, page-cited answers from current GridSense SOPs, standards, and maintenance guides, refusing whenever evidence is insufficient.
 
 ## Data
-- **Sources:** 9 fictional PDF documents in `data/raw/documents/` (`SOP-01`, `SOP-02 v1.0 SUPERSEDED`, `SOP-02 v2.0`, `SOP-03 v1.1`, `SOP-04`, `SOP-05`, `SOP-06`, `STD-01`, `GUIDE-01`).
+- **Sources:** 9 fictional PDF documents in `data/raw/documents/` (`SOP-01`, `SOP-02 v1.0 SUPERSEDED`, `SOP-02 v2.0`, `SOP-03 v1.1`, `SOP-04`, `SOP-05`, `SOP-06`, `STD-01`, `GUIDE-01`) plus two checked-in Agentic Markdown guides in `services/knowledge/docs/` (Operations Skills Runbook and Safety Guardrails).
 - **Cleaning:** PyMuPDF page extraction; repeated headers/footers stripped; hyphenation repaired; tables preserved as Markdown (`GUIDE-01`); lifecycle metadata (`status = current | superseded`) extracted from document banner and filename.
 - **Known limits (from `data/DATA_CARD.md`):** Documents are fictional training texts; numerical standards are not real utility regulations.
 
 ## Method
-- **Chunking:** Structure-aware split by numbered section headings with a 400-token cap and 50-token overlap (41 chunks across 9 documents).
+- **Chunking:** Structure-aware split by numbered section headings with a 400-token cap and 50-token overlap. The existing retrieval evaluation below covers the original 9 PDFs; the two new curated Agentic guides are indexed at startup and do not change those evaluation results.
 - **Retrieval:** Hybrid dense (`BAAI/bge-small-en-v1.5`, L2-normalized, FAISS `IndexFlatIP`) + lexical (`BM25Okapi`) fused via RRF ($k=60$), reranked with `cross-encoder/ms-marco-MiniLM-L-6-v2`. Superseded documents are excluded before retrieval by default.
 - **Generation & Verification:** GroqCloud (`openai/gpt-oss-20b`, `temperature=0.0`) instructed via XML-delimited `<untrusted_evidence>` blocks, followed by a deterministic Python verification gate checking citation existence, lifecycle status, secret-leakage patterns, and lexical grounding.
 

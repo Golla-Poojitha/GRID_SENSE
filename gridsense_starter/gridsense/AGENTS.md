@@ -340,3 +340,26 @@ restarted forecast/anomaly services. Both APIs became healthy. These local model
 generated state and must not be committed. When code changes, rebuild affected images and use
 `docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d`, then inspect
 `ps` and the relevant service logs.
+
+Operations triage and Agentic review update (2026-12-08): Admin and Operator users with
+`operations:use` can soft-delete a triage from **Operations**. The delete route is authorized by
+the Platform gateway, records `triage_deleted`, removes the run from active lists/details, and
+retains its audit trail and any ticket. Admin/Operator access derives from the signed-in JWT and
+effective RBAC permissions; the LLM has no separate Admin identity. The Knowledge assistant seeds
+`services/knowledge/docs/AGENTIC-OPS-01.md` (skill instructions and API usage) and
+`AGENTIC-SAFE-01.md` (grounding, RBAC, prompt-injection, confirmation, and secret handling) into
+its index at startup and ingestion. For triage creation it asks for missing issue/location data,
+uses the Operations API to resolve it, and offers review of a pending run. Review, approve, and
+reject use the current user's token through the gateway; a decision requires a separate named
+choice, an explicit `yes`, and a fresh pending-status check. Chat workflow state is per user and is
+cleared with that user's chat history. Credential-shaped input is redacted before it is sent to an
+LLM or saved, and API/LLM replies are redacted before persistence. Updated delete and skill tests
+are in the service suites; rerun them from each service directory after rebuilding local images.
+
+Operations activity and tickets update (2026-12-09): `Runs` defaults to `All`. If a user approves
+or rejects a run while a narrower status filter is active, Operations switches back to `All` so
+that the decided run remains visible. The Agent list summary now joins the ticket ID created on
+approval. The authenticated `GET /api/v1/tickets?status=` route lists tickets, and the Operations
+page has a Tickets section with run links; tickets remain listed when their triage was soft-deleted,
+with the run link disabled in that case. Platform gateway RBAC requires `operations:use` for the
+new ticket endpoint. Contract, Agent API, Platform RBAC, and Operations UI tests cover these paths.

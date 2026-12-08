@@ -36,6 +36,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """TestClient backed by real 9 PDFs, deterministic hash embedder, and deterministic stub LLM."""
     monkeypatch.setattr(config, "JWT_SECRET", TEST_SECRET)
     monkeypatch.setattr(config, "INDEX_DIR", tmp_path / "index")
+    monkeypatch.setattr(config, "CURATED_DOCS_DIR", tmp_path / "no-curated-docs")
     monkeypatch.setattr(config, "EMBEDDING_BACKEND", "hash")
     monkeypatch.setattr(config, "USE_RERANKER", False)
     monkeypatch.setattr(config, "LLM_PROVIDER", "stub")

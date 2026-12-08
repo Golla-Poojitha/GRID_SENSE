@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiGet, apiPost, type ApiError } from "../../api/client";
-import type { Briefing, ComplaintList, DecisionInput, Run, RunDetail, RunList, RunStatus } from "./types";
+import { apiDelete, apiGet, apiPost, type ApiError } from "../../api/client";
+import type { Briefing, ComplaintList, DecisionInput, Run, RunDetail, RunList, RunStatus, TicketList } from "./types";
 
 export function useComplaints(limit: number, offset: number) {
   const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
@@ -28,6 +28,13 @@ export function useRun(runId: string | null) {
   });
 }
 
+export function useTickets() {
+  return useQuery<TicketList, ApiError>({
+    queryKey: ["agent-tickets"],
+    queryFn: () => apiGet<TicketList>("/api/v1/tickets"),
+  });
+}
+
 export function useTriage() {
   const queryClient = useQueryClient();
   return useMutation<Run, ApiError, { complaint_id?: string; text: string; consumer_ref?: string | null; area_text?: string | null; channel?: string | null }>({
@@ -35,6 +42,7 @@ export function useTriage() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-tickets"] });
     },
   });
 }
@@ -46,6 +54,18 @@ export function useDecision() {
     onSuccess: (_run, variables) => {
       void queryClient.invalidateQueries({ queryKey: ["agent-run", variables.runId] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
+    },
+  });
+}
+
+export function useDeleteRun() {
+  const queryClient = useQueryClient();
+  return useMutation<{ run_id: string; deleted: boolean }, ApiError, string>({
+    mutationFn: (runId) => apiDelete<{ run_id: string; deleted: boolean }>(`/api/v1/runs/${encodeURIComponent(runId)}`),
+    onSuccess: (_result, runId) => {
+      queryClient.removeQueries({ queryKey: ["agent-run", runId] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
     },
   });
 }

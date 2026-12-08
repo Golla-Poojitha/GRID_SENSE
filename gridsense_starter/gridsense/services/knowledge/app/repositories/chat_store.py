@@ -1,6 +1,7 @@
 """Persistent per-user chat history in the Knowledge service's mounted state volume."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -26,6 +27,13 @@ class ChatStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_chat_messages_user_id_id ON chat_messages(user_id, id)"
             )
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS chat_workflows (
+                    user_id TEXT PRIMARY KEY,
+                    payload TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -99,3 +107,23 @@ class ChatStore:
     def clear(self, user_id: str) -> None:
         with self._connect() as connection:
             connection.execute("DELETE FROM chat_messages WHERE user_id=?", (user_id,))
+            connection.execute("DELETE FROM chat_workflows WHERE user_id=?", (user_id,))
+
+    def get_workflow(self, user_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT payload FROM chat_workflows WHERE user_id=?", (user_id,)
+            ).fetchone()
+        return json.loads(row["payload"]) if row else None
+
+    def set_workflow(self, user_id: str, payload: dict[str, Any]) -> None:
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO chat_workflows(user_id, payload, updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+                (user_id, json.dumps(payload, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+            )
+
+    def clear_workflow(self, user_id: str) -> None:
+        with self._connect() as connection:
+            connection.execute("DELETE FROM chat_workflows WHERE user_id=?", (user_id,))

@@ -33,6 +33,25 @@ class RunList(BaseModel):
     items: list[Run]
 
 
+class Ticket(BaseModel):
+    ticket_id: str
+    run_id: str
+    priority: float | None = None
+    status: str
+    approved_by: str
+    created_at: str
+    run_available: bool = True
+
+
+class TicketList(BaseModel):
+    items: list[Ticket]
+
+
+class RunDeleted(BaseModel):
+    run_id: str
+    deleted: bool = True
+
+
 class Step(BaseModel):
     step_no: int
     tool: str

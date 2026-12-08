@@ -3,7 +3,7 @@
 SQLite = one file, built into Python, no server. Same table shapes as tables.sql, so moving to the
 Platform Postgres later only means replacing this file.
 Additive columns (allowed by the contract): agent_runs.complaint / feeder / escalation_reason /
-decided_by / decided_at / decision_notes / updated_at, and UNIQUE(run_id) on tickets.
+decided_by / decided_at / decision_notes / updated_at / deleted_at / deleted_by, and UNIQUE(run_id) on tickets.
 """
 import json
 import sqlite3
@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   run_id TEXT PRIMARY KEY, complaint_id TEXT, status TEXT NOT NULL, priority_score REAL,
   priority_breakdown TEXT, plan TEXT, model_version TEXT, created_at TEXT NOT NULL,
   complaint TEXT, feeder TEXT, escalation_reason TEXT,
-  decided_by TEXT, decided_at TEXT, decision_notes TEXT, updated_at TEXT);
+  decided_by TEXT, decided_at TEXT, decision_notes TEXT, updated_at TEXT,
+  deleted_at TEXT, deleted_by TEXT);
 CREATE TABLE IF NOT EXISTS agent_steps (
   run_id TEXT NOT NULL REFERENCES agent_runs(run_id), step_no INTEGER NOT NULL, tool TEXT NOT NULL,
   args TEXT, result TEXT, ts TEXT NOT NULL, PRIMARY KEY (run_id, step_no));
@@ -62,6 +63,11 @@ class RunStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as con:
             con.executescript(SCHEMA)
+            columns = {row["name"] for row in con.execute("PRAGMA table_info(agent_runs)")}
+            if "deleted_at" not in columns:
+                con.execute("ALTER TABLE agent_runs ADD COLUMN deleted_at TEXT")
+            if "deleted_by" not in columns:
+                con.execute("ALTER TABLE agent_runs ADD COLUMN deleted_by TEXT")
 
     @contextmanager
     def _connect(self):
@@ -105,7 +111,9 @@ class RunStore:
     def get_run(self, run_id: str) -> dict | None:
         """One run with its full step trace (steps in order)."""
         with self._connect() as con:
-            run = _decode(con.execute("SELECT * FROM agent_runs WHERE run_id = ?", (run_id,)).fetchone())
+            run = _decode(con.execute(
+                "SELECT * FROM agent_runs WHERE run_id = ? AND deleted_at IS NULL", (run_id,)
+            ).fetchone())
             if run is None:
                 return None
             steps = con.execute("SELECT * FROM agent_steps WHERE run_id = ? ORDER BY step_no", (run_id,)).fetchall()
@@ -114,11 +122,31 @@ class RunStore:
         run["ticket"] = dict(ticket) if ticket else None
         return run
 
+    def soft_delete_run(self, run_id: str, actor: str, request_id: str | None = None) -> bool:
+        """Hide a triage from active lists while retaining its decision/ticket/audit history."""
+        deleted_at = now_utc()
+        with self._connect() as con:
+            cur = con.execute(
+                "UPDATE agent_runs SET deleted_at = ?, deleted_by = ?, updated_at = ? "
+                "WHERE run_id = ? AND deleted_at IS NULL",
+                (deleted_at, actor, deleted_at, run_id),
+            )
+            if cur.rowcount != 1:
+                return False
+            con.execute(
+                "INSERT INTO audit_log (actor, action, object, ts, request_id, detail) VALUES (?, ?, ?, ?, ?, ?)",
+                (actor, "triage_deleted", run_id, deleted_at, request_id,
+                 _encode("detail", {"soft_deleted": True})),
+            )
+        return True
+
     def list_runs(self, status: str | None = None, limit: int = 100) -> list[dict]:
-        sql, args = "SELECT * FROM agent_runs", []
+        sql = ("SELECT agent_runs.*, tickets.ticket_id AS ticket_id FROM agent_runs "
+               "LEFT JOIN tickets ON tickets.run_id = agent_runs.run_id WHERE agent_runs.deleted_at IS NULL")
+        args = []
         if status:
-            sql, args = sql + " WHERE status = ?", [status]
-        sql += " ORDER BY created_at DESC LIMIT ?"
+            sql, args = sql + " AND agent_runs.status = ?", [status]
+        sql += " ORDER BY agent_runs.created_at DESC LIMIT ?"
         with self._connect() as con:
             return [_decode(r) for r in con.execute(sql, [*args, limit]).fetchall()]
 
@@ -154,11 +182,13 @@ class RunStore:
         return ticket, cur.rowcount == 1
 
     def list_tickets(self, status: str | None = None) -> list[dict]:
-        sql, args = "SELECT * FROM tickets", []
+        sql = ("SELECT tickets.*, CASE WHEN agent_runs.deleted_at IS NULL THEN 1 ELSE 0 END AS run_available "
+               "FROM tickets LEFT JOIN agent_runs ON agent_runs.run_id = tickets.run_id")
+        args = []
         if status:
-            sql, args = sql + " WHERE status = ?", [status]
+            sql, args = sql + " WHERE tickets.status = ?", [status]
         with self._connect() as con:
-            return [dict(r) for r in con.execute(sql + " ORDER BY created_at DESC", args).fetchall()]
+            return [dict(r) for r in con.execute(sql + " ORDER BY tickets.created_at DESC", args).fetchall()]
 
     # ------------------------------------------------------------------ audit
     def add_audit(self, actor: str, action: str, object_: str | None = None,

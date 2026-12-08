@@ -714,6 +714,12 @@
   gap: 8px;
 }
 
+.ops-triage-delete {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .ops-decision-card > small {
   display: block;
   margin-top: 8px;
@@ -766,6 +772,21 @@
 
 .ops-empty {
   color: var(--text-muted);
+}
+
+.ops-link-button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent-cyan);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ops-link-button:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 3px;
 }
 
 .ops-error {
