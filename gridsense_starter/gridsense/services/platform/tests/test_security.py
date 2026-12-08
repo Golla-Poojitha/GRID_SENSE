@@ -69,3 +69,9 @@ def test_custom_permission_is_forwarded_as_service_role() -> None:
     with pytest.raises(HTTPException) as exc:
         authorize_path("/api/v1/anomalies", custom_user)
     assert exc.value.status_code == 403
+
+
+def test_any_permitted_skill_can_open_authenticated_chat() -> None:
+    custom_user = {"username": "forecast-reader", "role": "planner", "role_name": "forecast_reader",
+                   "permissions": ["forecast:read"]}
+    assert authorize_path("/api/v1/chat", custom_user) == "planner"

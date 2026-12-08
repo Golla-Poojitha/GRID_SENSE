@@ -3,7 +3,7 @@ import { apiGet, apiPost, apiUpload, type ApiError } from "../../api/client";
 import { fetchModelReport } from "./api";
 import type { AssistantSkill, ModelReport } from "./types";
 
-type Run = { run_id: string; status: string; priority_score?: number | null; ticket_id?: string | null };
+type Run = { run_id: string; status: string; priority_score?: number | null; ticket_id?: string | null; plan?: Record<string, unknown> | null };
 type DatasetRun = { run_id: string; status: string; duplicate?: boolean; rows_in?: number };
 type SignedInUser = { username: string };
 export type SkillId = "forecast_assessment" | "anomaly_assessment" | "model_report" | "operations_triage" | "operations_approve" | "csv_ingestion";
@@ -25,7 +25,7 @@ function summarizeForecast(data: Record<string, unknown>): string {
   if (data.as_of) lines.push(`Data timestamp: ${readable(data.as_of)}`);
   lines.push(data.is_stale ? "The forecast is marked stale." : "The forecast is current.");
   if (!items.length) lines.push("There are no forecast summary rows available.");
-  for (const item of items.slice(0, 5)) {
+  for (const item of items) {
     lines.push(`• ${readable(item.feeder_id)}: peak ${readable(item.peak_kw)} kW at ${readable(item.peak_ts)}; energy ${readable(item.energy_kwh)} kWh`);
   }
   return lines.join("\n");
@@ -35,7 +35,7 @@ function summarizeAnomalies(data: Record<string, unknown>): string {
   const items = records(data.items);
   const lines = [`Anomaly assessment · model ${readable(data.model_version)}`, `Findings returned: ${items.length}`];
   if (!items.length) lines.push("No ranked findings were returned.");
-  for (const item of items.slice(0, 5)) {
+  for (const item of items) {
     const reasons = Array.isArray(item.reasons) ? item.reasons.join(", ") : "no reason provided";
     const score = typeof item.score === "number" ? `${(item.score * 100).toFixed(1)}%` : readable(item.score);
     const meterId = readable(item.meter_id);
@@ -53,42 +53,45 @@ function summarizeReport(report: ModelReport): string {
     `Anomaly model: ${readable(report.anomalies.model_version ?? report.anomaly_model.model_version ?? report.anomaly_model.version)}`];
   if (forecast.length) {
     lines.push("Forecast highlights:");
-    for (const item of forecast.slice(0, 3)) lines.push(`• ${readable(item.feeder_id)} peak ${readable(item.peak_kw)} kW at ${readable(item.peak_ts)}`);
+    for (const item of forecast) lines.push(`• ${readable(item.feeder_id)} peak ${readable(item.peak_kw)} kW at ${readable(item.peak_ts)}`);
   } else lines.push("Forecast highlights: no summary rows returned.");
   if (anomalies.length) {
     lines.push("Highest ranked anomaly findings:");
-    for (const item of anomalies.slice(0, 5)) lines.push(`• ${readable(item.meter_id)} (${readable(item.feeder_id)}, score ${typeof item.score === "number" ? `${(item.score * 100).toFixed(1)}%` : readable(item.score)})`);
+    for (const item of anomalies) lines.push(`• ${readable(item.meter_id)} (${readable(item.feeder_id)}, score ${typeof item.score === "number" ? `${(item.score * 100).toFixed(1)}%` : readable(item.score)})`);
   } else lines.push("Anomalies: no ranked findings returned.");
   lines.push(report.caveat);
   return lines.join("\n");
 }
 
-export function AgenticSkillsPanel({ role, skills, onSkillExchange, onOpenDocuments }: {
+export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsChange, onSkillExchange, onOpenDocuments }: {
   role: string;
   skills: AssistantSkill[];
+  activeSkills: string[];
+  onActiveSkillsChange: (skills: string[]) => void;
   onSkillExchange: (skill: SkillId, userMessage: string, assistantMessage: string) => Promise<void>;
   onOpenDocuments: () => void;
 }) {
-  const [selected, setSelected] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [datasetRun, setDatasetRun] = useState<DatasetRun | null>(null);
   const [triageText, setTriageText] = useState("");
   const [area, setArea] = useState("");
   const [run, setRun] = useState<Run | null>(null);
+  const [pendingRuns, setPendingRuns] = useState<Run[]>([]);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   function choose(skill: AssistantSkill) {
-    setSelected((current) => current === skill.id ? "" : skill.id);
+    onActiveSkillsChange(activeSkills.includes(skill.id)
+      ? activeSkills.filter((id) => id !== skill.id)
+      : [...activeSkills, skill.id]);
     setError("");
   }
 
-  async function assess(path: string) {
+  async function assess(path: string, skill: "forecast_assessment" | "anomaly_assessment") {
     setBusy(true); setError("");
     try {
       const data = await apiGet<Record<string, unknown>>(path);
-      const skill = selected as "forecast_assessment" | "anomaly_assessment";
       const text = skill === "forecast_assessment" ? summarizeForecast(data) : summarizeAnomalies(data);
       await onSkillExchange(skill, skill === "forecast_assessment" ? "Assess the current forecast" : "Assess the latest anomalies", text);
     }
@@ -154,29 +157,36 @@ export function AgenticSkillsPanel({ role, skills, onSkillExchange, onOpenDocume
       <p>Skills come from your account permissions. Each action calls a named GridSense API.</p></div></div>
     <div className="knowledge-citation-chips">
       {skills.map((skill) => <button type="button" key={skill.id}
-        className={selected === skill.id ? "knowledge-citation-chip active" : "knowledge-citation-chip"}
-        aria-pressed={selected === skill.id} onClick={() => choose(skill)}>
+        className={activeSkills.includes(skill.id) ? "knowledge-citation-chip active" : "knowledge-citation-chip"}
+        aria-pressed={activeSkills.includes(skill.id)} onClick={() => choose(skill)}>
         {skill.label} · {skill.mode.replace(/_/g, " ")}
       </button>)}
     </div>
+    <p className="knowledge-muted">{activeSkills.length
+      ? `Active in chat: ${activeSkills.map((id) => skills.find((item) => item.id === id)?.label ?? id).join(" + ")}`
+      : "Choose one or more skills to add live GridSense context to chat. Toggle them on or off at any time."}</p>
 
-    {selected === "forecast_assessment" && <div className="knowledge-skill-action">
-      <p>Read the current forecast summary and model version from the Forecast API.</p>
-      <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void assess("/api/v1/forecast/summary")}>Assess forecast</button>
+    {activeSkills.includes("knowledge_qa") && <div className="knowledge-skill-action">
+      <p>Knowledge Q&amp;A is active. Ask a GridSense or procedure question in chat for cited answers.</p>
     </div>}
-    {selected === "knowledge_documents" && <div className="knowledge-skill-action">
+
+    {activeSkills.includes("forecast_assessment") && <div className="knowledge-skill-action">
+      <p>Read the current forecast summary and model version from the Forecast API.</p>
+      <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void assess("/api/v1/forecast/summary", "forecast_assessment")}>Assess all feeders</button>
+    </div>}
+    {activeSkills.includes("knowledge_documents") && <div className="knowledge-skill-action">
       <p>Browse indexed GridSense documents and their version history.</p>
       <button type="button" className="knowledge-btn-secondary" onClick={onOpenDocuments}>Open document corpus</button>
     </div>}
-    {selected === "anomaly_assessment" && <div className="knowledge-skill-action">
-      <p>Read the highest ranked anomaly findings from the Anomaly API.</p>
-      <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void assess("/api/v1/anomalies?top_k=10")}>Assess anomalies</button>
+    {activeSkills.includes("anomaly_assessment") && <div className="knowledge-skill-action">
+      <p>Ask for one feeder, meter, date range, top count, or all ranked anomalies in chat.</p>
+      <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void assess("/api/v1/anomalies?top_k=40", "anomaly_assessment")}>Load inspection capacity (40)</button>
     </div>}
-    {selected === "model_report" && <div className="knowledge-skill-action">
+    {activeSkills.includes("model_report") && <div className="knowledge-skill-action">
       <p>Generate a report with live forecast and anomaly outputs and both model versions.</p>
       <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void generateReport()}>Generate model report</button>
     </div>}
-    {selected === "csv_ingestion" && <div className="knowledge-skill-action">
+    {activeSkills.includes("csv_ingestion") && <div className="knowledge-skill-action">
       <p>Upload a meter readings CSV to Bronze. The platform validates the filename, deduplicates content, and queues challenger training in Silver.</p>
       <form className="knowledge-ingest-form" onSubmit={(event) => void uploadDataset(event)}>
         <label>Meter readings CSV or gzip CSV
@@ -187,7 +197,7 @@ export function AgenticSkillsPanel({ role, skills, onSkillExchange, onOpenDocume
       <small>Filename must start with <code>meter_readings_raw_</code>. Maximum size: 50 MiB.</small>
       {datasetRun && <p role="status">Dataset run {datasetRun.run_id}: {datasetRun.status}{datasetRun.duplicate ? " (existing upload)" : ""}</p>}
     </div>}
-    {selected === "operations_triage" && <div className="knowledge-skill-action">
+    {activeSkills.includes("operations_triage") && <div className="knowledge-skill-action">
       <p>Prepare an operations run. Any ticket creation requires a separate human decision.</p>
       <form className="knowledge-ingest-form" onSubmit={(event) => void prepareTriage(event)}>
         <label>Complaint or operational issue<textarea value={triageText} maxLength={2000} required onChange={(event) => setTriageText(event.target.value)} /></label>
@@ -201,6 +211,35 @@ export function AgenticSkillsPanel({ role, skills, onSkillExchange, onOpenDocume
           <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void decide("reject")}>Reject run</button>
         </div>}
         {run.ticket_id && <p>Created ticket {run.ticket_id}</p>}
+      </div>}
+    </div>}
+    {activeSkills.includes("operations_approve") && <div className="knowledge-skill-action">
+      <p>Load pending runs to review them. A decision is only submitted after you press Approve or Reject.</p>
+      <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={async () => {
+        setBusy(true); setError("");
+        try {
+          const [pending, me] = await Promise.all([
+            apiGet<{items: Run[]}>("/api/v1/runs?status=pending_approval"),
+            apiGet<SignedInUser>("/api/v1/auth/me"),
+          ]);
+          setPendingRuns(pending.items); setUsername(me.username); setRun(null);
+        } catch (cause) { setError(errorMessage(cause)); }
+        finally { setBusy(false); }
+      }}>Load pending runs</button>
+      {pendingRuns.map((item) => <button key={item.run_id} type="button" className="knowledge-citation-chip"
+        disabled={busy} onClick={async () => {
+          setBusy(true); setError("");
+          try { setRun(await apiGet<Run>(`/api/v1/runs/${encodeURIComponent(item.run_id)}`)); }
+          catch (cause) { setError(errorMessage(cause)); }
+          finally { setBusy(false); }
+        }}>{item.run_id} · {item.status} · priority {item.priority_score ?? "unknown"}</button>)}
+      {run && <div className="knowledge-confirm-box">
+        <strong>Review run {run.run_id}</strong><p>Status: {run.status}</p>
+        {run.plan && <pre>{JSON.stringify(run.plan, null, 2)}</pre>}
+        {run.status === "pending_approval" && <div className="knowledge-confirm-actions">
+          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => void decide("approve")}>Approve and create ticket</button>
+          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => void decide("reject")}>Reject run</button>
+        </div>}
       </div>}
     </div>}
     {error && <p className="knowledge-refusal-reason" role="alert">{error}</p>}

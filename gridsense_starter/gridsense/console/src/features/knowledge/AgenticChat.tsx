@@ -12,7 +12,7 @@ function sourceLabel(source: string): string {
   return "Assistant";
 }
 
-export function AgenticChat({ canAsk }: { canAsk: boolean }) {
+export function AgenticChat({ canAsk, activeSkills }: { canAsk: boolean; activeSkills: string[] }) {
   const client = useQueryClient();
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,7 +27,7 @@ export function AgenticChat({ canAsk }: { canAsk: boolean }) {
     setBusy(true); setError("");
     try {
       await client.cancelQueries({ queryKey: ["knowledge", "chat", "history"] });
-      const exchange = await sendChatMessage(text);
+      const exchange = await sendChatMessage(text, activeSkills);
       client.setQueryData<{ messages: ChatMessage[] }>(["knowledge", "chat", "history"], (current) => ({
         messages: [...(current?.messages ?? []), ...exchange.messages],
       }));
@@ -77,7 +77,7 @@ export function AgenticChat({ canAsk }: { canAsk: boolean }) {
       <textarea id="agentic-chat-input" value={draft} maxLength={2000} rows={2}
         placeholder="Ask a general question or ask about GridSense…" disabled={busy || history.isLoading} onChange={(event) => setDraft(event.target.value)} />
       <button type="submit" className="knowledge-btn-primary" disabled={busy || history.isLoading || draft.trim().length < 2}>{busy ? "Sending…" : "Send"}</button>
-    </form> : <p className="knowledge-muted">Your role can use the available Agentic skills. Chat questions require <code>knowledge:ask</code>.</p>}
+    </form> : <p className="knowledge-muted">Activate a permitted skill above to ask questions with its live GridSense context.</p>}
     {error && <p className="knowledge-refusal-reason" role="alert">{error}</p>}
   </section>;
 }

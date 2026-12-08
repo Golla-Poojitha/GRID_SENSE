@@ -37,13 +37,13 @@ def test_auth_and_role_enforcement(client) -> None:
     )
     assert r_exp.status_code == 401
 
-    # Wrong role (planner) on /ask -> 403
-    r_forbid = client.post(
+    # Planner has the knowledge:ask permission and can use the same grounded answer endpoint.
+    r_planner = client.post(
         "/api/v1/ask",
         json={"question": "What is SOP-02?"},
         headers=auth_headers(role="planner"),
     )
-    assert r_forbid.status_code == 403
+    assert r_planner.status_code == 200
 
     # Wrong role (engineer) on POST /documents (admin-only) -> 403
     r_doc_forbid = client.post(

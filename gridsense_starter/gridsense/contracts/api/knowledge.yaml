@@ -40,7 +40,7 @@ paths:
   /api/v1/chat:
     post:
       summary: Send a chat message and receive a conversational answer
-      description: General questions use Groq when GROQ_API_KEY is configured; GridSense questions use the guarded local knowledge index. User and assistant messages are persisted per account.
+      description: General questions use the configured LLM; GridSense questions use the guarded local knowledge index and any explicitly active, permission-checked skills. Multiple skills may be stacked. User and assistant messages are persisted per account.
       requestBody:
         required: true
         content:
@@ -301,6 +301,12 @@ components:
           type: string
           minLength: 2
           maxLength: 2000
+        active_skills:
+          type: array
+          maxItems: 8
+          items:
+            type: string
+          description: Permission-checked skill IDs; multiple skills may be stacked for one chat message.
     ChatSkillEvent:
       type: object
       required: [skill_id, user_message, assistant_message]

@@ -14,13 +14,16 @@ from app.main import create_app
 TEST_SECRET = "gridsense-knowledge-test-secret-key-32bytes-minimum!"
 
 
-def make_token(role: str = "engineer", sub: str = "test-user", expired: bool = False) -> str:
+def make_token(role: str = "engineer", sub: str = "test-user", expired: bool = False,
+               permissions: list[str] | None = None) -> str:
     delta = timedelta(hours=-1) if expired else timedelta(hours=2)
     payload = {
         "sub": sub,
         "role": role,
         "exp": datetime.now(timezone.utc) + delta,
     }
+    if permissions is not None:
+        payload["permissions"] = permissions
     return jwt.encode(payload, TEST_SECRET, algorithm="HS256")
 
 
