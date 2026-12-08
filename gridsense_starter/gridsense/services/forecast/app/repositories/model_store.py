@@ -111,12 +111,14 @@ def log_bundle_to_mlflow(
     metrics: dict[str, float],
     bundle_dir: Path,
     experiment_name: str = "gridsense-forecast",
+    registered_model_name: str = "gridsense-forecast",
 ) -> str | None:
-    """Optionally log run params, metrics, and artifacts to MLflow if configured and installed."""
+    """Log run params, metrics, artifacts, and register as a challenger in MLflow Model Registry."""
     if not config.MLFLOW_TRACKING_URI:
         return None
     try:
         import mlflow
+        from mlflow.tracking import MlflowClient
     except ImportError:
         return None
 
@@ -130,4 +132,29 @@ def log_bundle_to_mlflow(
         clean_metrics = {k: float(v) for k, v in metrics.items() if pd.notna(v)}
         mlflow.log_metrics(clean_metrics)
         mlflow.log_artifacts(str(bundle_dir), artifact_path="bundle")
+        try:
+            mv = mlflow.register_model(f"runs:/{run.info.run_id}/bundle", registered_model_name)
+            MlflowClient().set_registered_model_alias(registered_model_name, "challenger", mv.version)
+        except Exception:
+            # Tracking server may run without a model registry backend in minimal local setups.
+            pass
         return run.info.run_id
+
+
+def set_mlflow_alias(
+    model_version: str,
+    alias: str = "champion",
+    registered_model_name: str = "gridsense-forecast",
+) -> bool:
+    """Explicitly move an MLflow Model Registry alias (used by gated promotion or rollback)."""
+    if not config.MLFLOW_TRACKING_URI:
+        return False
+    try:
+        import mlflow
+        from mlflow.tracking import MlflowClient
+
+        mlflow.set_tracking_uri(config.MLFLOW_TRACKING_URI)
+        MlflowClient().set_registered_model_alias(registered_model_name, alias, str(model_version))
+        return True
+    except Exception:
+        return False

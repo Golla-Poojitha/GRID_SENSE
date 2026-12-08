@@ -25,7 +25,13 @@ class AnomalyService:
         as_of = pd.Timestamp(self.features.as_of.iloc[0])
         if as_of.tzinfo is None: as_of = as_of.tz_localize("UTC")
         meter, dates, history, peers, low, high = ReadingsRepository().history_and_peers(meter_id, as_of)
-        reasons = score.reasons if isinstance(score.reasons, list) else []
+        raw_reasons = score.reasons
+        if isinstance(raw_reasons, str):
+            reasons = [raw_reasons]
+        elif raw_reasons is not None and hasattr(raw_reasons, "__iter__"):
+            reasons = [str(r) for r in raw_reasons]
+        else:
+            reasons = []
         return {"meter_id":meter_id,"feeder_id":meter.feeder_id,"category":meter.category,"history_kwh":history,
             "peer_band_kwh":peers,"features":fmap,"history_ts":dates,"peer_band_low_kwh":low,
             "peer_band_high_kwh":high,"score":float(score.score),"rank":int(score["rank"]),"reasons":reasons,"model_version":score.model_version}

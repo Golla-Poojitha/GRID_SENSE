@@ -11,5 +11,6 @@ joblib==1.4.2
 PyJWT==2.8.0
 python-dotenv==1.0.1
 SQLAlchemy==2.0.34
+psycopg2-binary==2.9.9
 torch==2.5.1+cpu
 mlflow==2.17.2

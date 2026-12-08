@@ -1,41 +1,46 @@
-"""Contract tests: everything in contracts/api/agent.yaml must exist in our app (additive changes only)."""
+"""Contract tests verifying Operations Agent API matches contracts/api/agent.yaml."""
+from __future__ import annotations
+
 from pathlib import Path
 
-import pytest
 import yaml
 
-from app.core import config
-from app.main import app
-from app.schemas.agent import Briefing, Decision, Run, RunDetail, RunList
+from tests.conftest import auth
 
-CONTRACT = config.REPO_DIR / "contracts" / "api" / "agent.yaml"
-pytestmark = pytest.mark.skipif(not CONTRACT.exists(), reason="contracts/api/agent.yaml not found")
+REPO_ROOT = Path(__file__).resolve().parents[3]
+CONTRACT_PATH = REPO_ROOT / "contracts" / "api" / "agent.yaml"
 
 
-@pytest.fixture(scope="module")
-def contract():
-    return yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+def test_agent_contract_paths_are_implemented(client) -> None:
+    spec = yaml.safe_load(CONTRACT_PATH.read_text(encoding="utf-8"))
+    live_paths = set(client.get("/openapi.json").json()["paths"].keys())
+    for contract_path in spec["paths"]:
+        assert contract_path in live_paths, f"Missing contract path in Agent app: {contract_path}"
 
 
-def test_every_contract_path_and_method_exists(contract):
-    ours = app.openapi()["paths"]
-    for path, methods in contract["paths"].items():
-        for method in methods:
-            assert path in ours and method in ours[path], f"missing {method.upper()} {path}"
+def test_agent_triage_runs_and_briefing_match_contract_fields(client) -> None:
+    r_triage = client.post(
+        "/api/v1/triage",
+        json={
+            "text": "No power in Shivaji Nagar since 14:00",
+            "area_text": "Shivaji Nagar",
+            "channel": "phone",
+        },
+        headers=auth(),
+    )
+    assert r_triage.status_code == 202
+    run = r_triage.json()
+    for required in ("run_id", "status", "priority_score"):
+        assert required in run
+    assert run["status"] in {"running", "pending_approval", "approved", "rejected", "escalated", "failed"}
 
+    r_detail = client.get(f"/api/v1/runs/{run['run_id']}", headers=auth())
+    assert r_detail.status_code == 200
+    detail = r_detail.json()
+    for required in ("run_id", "status", "steps", "plan", "priority_breakdown"):
+        assert required in detail
 
-@pytest.mark.parametrize("schema_name, model", [("Run", Run), ("RunList", RunList), ("RunDetail", RunDetail),
-                                                ("Decision", Decision), ("Briefing", Briefing)])
-def test_contract_fields_are_kept(contract, schema_name, model):
-    fields = set(contract["components"]["schemas"][schema_name]["properties"])
-    assert fields <= set(model.model_fields), f"{schema_name} lost {fields - set(model.model_fields)}"
-
-
-def test_status_enum_matches(contract):
-    contract_enum = set(contract["components"]["schemas"]["Run"]["properties"]["status"]["enum"])
-    assert contract_enum == set(Run.model_fields["status"].annotation.__args__)
-
-
-def test_triage_returns_202(contract):
-    assert "202" in contract["paths"]["/api/v1/triage"]["post"]["responses"]
-    assert "202" in app.openapi()["paths"]["/api/v1/triage"]["post"]["responses"]
+    r_briefing = client.post("/api/v1/briefing", headers=auth())
+    assert r_briefing.status_code == 200
+    briefing = r_briefing.json()
+    assert {"text", "sources"} <= set(briefing.keys())

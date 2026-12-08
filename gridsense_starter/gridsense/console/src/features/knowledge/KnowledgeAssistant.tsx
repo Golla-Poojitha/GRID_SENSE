@@ -3,12 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AgenticChat } from "./AgenticChat";
 import { AgenticSkillsPanel, type SkillId } from "./AgenticSkillsPanel";
 import { DocumentsTab } from "./DocumentsTab";
+import { GroundedQaTab } from "./GroundedQaTab";
 import { fetchSkills, saveSkillExchange } from "./api";
 import { KnowledgeLoadingSkeleton } from "./StateViews";
 import type { ChatMessage } from "./types";
 import "./knowledge.css";
 
-type ActiveTab = "chat" | "documents";
+type ActiveTab = "chat" | "qa" | "documents";
 
 export default function KnowledgeAssistant() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("chat");
@@ -40,12 +41,14 @@ export default function KnowledgeAssistant() {
       <div className="knowledge-tab-group" role="tablist" aria-label="Knowledge sections">
         <button type="button" role="tab" aria-selected={activeTab === "chat"}
           className={activeTab === "chat" ? "knowledge-tab active" : "knowledge-tab"} onClick={() => setActiveTab("chat")}>Agentic chat</button>
+        {canAskQuestions && <button type="button" role="tab" aria-selected={activeTab === "qa"}
+          className={activeTab === "qa" ? "knowledge-tab active" : "knowledge-tab"} onClick={() => setActiveTab("qa")}>Grounded Q&amp;A</button>}
         {canReadDocuments && <button type="button" role="tab" aria-selected={activeTab === "documents"}
           className={activeTab === "documents" ? "knowledge-tab active" : "knowledge-tab"} onClick={() => setActiveTab("documents")}>Document corpus</button>}
       </div>
     </header>
 
-    {activeTab === "documents" ? <DocumentsTab /> : <>
+    {activeTab === "documents" ? <DocumentsTab /> : activeTab === "qa" ? <GroundedQaTab /> : <>
       <AgenticChat canAsk={canAskQuestions} />
       {skillsQuery.isLoading && <KnowledgeLoadingSkeleton label="Loading role permissions and Agentic skills…" />}
       {skillsQuery.error && <p className="knowledge-refusal-reason" role="alert">Could not load Agentic skills. Check your session and try again.</p>}

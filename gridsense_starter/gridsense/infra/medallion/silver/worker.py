@@ -1,4 +1,8 @@
-"""Local Bronze upload worker: train an immutable challenger and gate on feature PSI."""
+"""Local Bronze upload worker: train an immutable challenger and compute feature PSI drift.
+
+Never auto-promotes to champion.txt; promotion must pass the explicit model gate
+(services/platform/app/model_gate.py) with named human approval.
+"""
 from __future__ import annotations
 
 import json
@@ -19,8 +23,14 @@ CLEAN_DIR = Path(os.getenv("CLEAN_DIR", "/app/clean"))
 THRESHOLD = 0.05
 
 
-def should_promote(drift: float | None) -> bool:
+def drift_exceeds_threshold(drift: float | None) -> bool:
+    """Return True when feature PSI warrants a human-reviewed gate check (never auto-promotes)."""
     return drift is not None and drift > THRESHOLD
+
+
+def should_promote(drift: float | None) -> bool:
+    """Auto-promotion is forbidden by the GridSense model-release policy."""
+    return False
 
 
 def _psi(reference: pd.Series, candidate: pd.Series) -> float | None:
@@ -84,20 +94,22 @@ def process(job) -> None:
             snapshots.get(CLEAN_DIR / "anomaly_features.parquet", Path("/missing")),
             CLEAN_DIR / "anomaly_features.parquet",
         )
-        promoted = should_promote(drift)
-        after = candidate_version if promoted else before
-        if promoted:
-            if pointer.exists():
-                previous = pointer.with_name("champion.previous.txt")
-                previous_tmp = previous.with_suffix(".tmp")
-                previous_tmp.write_text(before, encoding="utf-8")
-                os.replace(previous_tmp, previous)
-            temporary = pointer.with_suffix(".tmp")
-            temporary.write_text(candidate_version, encoding="utf-8")
-            os.replace(temporary, pointer)
-        else:
-            for target, backup in snapshots.items():
-                shutil.copy2(backup, target)
+        drift_flagged = drift_exceeds_threshold(drift)
+        # Never auto-promote: keep champion.txt and live score snapshots unchanged.
+        # Operators review the immutable challenger and promote explicitly via model_gate.py.
+        after = before
+        for target, backup in snapshots.items():
+            shutil.copy2(backup, target)
+        print(json.dumps({
+            "event": "challenger_ready_for_gate",
+            "run_id": run_id,
+            "candidate_version": candidate_version,
+            "champion_before": before,
+            "champion_after": after,
+            "drift": drift,
+            "drift_flagged": drift_flagged,
+            "auto_promoted": False,
+        }), flush=True)
         with psycopg.connect(DSN) as connection:
             connection.execute("""UPDATE platform.dataset_jobs SET status='succeeded',drift=%s,drift_features=%s::jsonb,
               candidate_version=%s,champion_before=%s,champion_after=%s,finished_at=now(),error=NULL WHERE run_id=%s""",

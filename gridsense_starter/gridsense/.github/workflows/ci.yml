@@ -1,0 +1,252 @@
+name: GridSense CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      contracts: ${{ steps.filter.outputs.contracts }}
+      platform: ${{ steps.filter.outputs.platform }}
+      anomaly: ${{ steps.filter.outputs.anomaly }}
+      forecast: ${{ steps.filter.outputs.forecast }}
+      knowledge: ${{ steps.filter.outputs.knowledge }}
+      agent: ${{ steps.filter.outputs.agent }}
+      console: ${{ steps.filter.outputs.console }}
+      infra: ${{ steps.filter.outputs.infra }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            contracts:
+              - 'contracts/**'
+            platform:
+              - 'services/platform/**'
+              - 'contracts/api/platform.yaml'
+              - 'contracts/tables.sql'
+            anomaly:
+              - 'services/anomaly/**'
+              - 'contracts/api/anomaly.yaml'
+            forecast:
+              - 'services/forecast/**'
+              - 'contracts/api/forecast.yaml'
+            knowledge:
+              - 'services/knowledge/**'
+              - 'contracts/api/knowledge.yaml'
+            agent:
+              - 'services/agent/**'
+              - 'contracts/api/agent.yaml'
+            console:
+              - 'console/**'
+              - 'contracts/api/**'
+            infra:
+              - 'infra/**'
+              - 'tests/integration/**'
+              - 'contracts/**'
+
+  secret-scan:
+    name: Secret hygiene check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ensure .env is not tracked
+        run: |
+          if git ls-files --error-unmatch .env 2>/dev/null; then
+            echo "::error::.env must never be committed to git"
+            exit 1
+          fi
+      - name: Run gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  contract-specs:
+    name: Validate OpenAPI contracts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate all contracts/api/*.yaml
+        run: |
+          pip install --no-cache-dir openapi-spec-validator==0.7.1 pyyaml==6.0.2
+          python -c "
+          import glob, yaml
+          from openapi_spec_validator import validate
+          specs = sorted(glob.glob('contracts/api/*.yaml'))
+          assert specs, 'No OpenAPI specs found'
+          for path in specs:
+              with open(path, encoding='utf-8') as fh:
+                  validate(yaml.safe_load(fh))
+              print('VALID:', path)
+          "
+
+  platform-tests:
+    name: Platform unit & API tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --no-cache-dir -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  anomaly-tests:
+    name: Anomaly unit, API & contract tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.anomaly == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/anomaly
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --no-cache-dir -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  forecast-tests:
+    name: Forecast unit, API & contract tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.forecast == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/forecast
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --no-cache-dir -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  knowledge-tests:
+    name: Knowledge unit, API & contract tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.knowledge == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/knowledge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --no-cache-dir -r requirements-local.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  agent-tests:
+    name: Agent unit, API & contract tests
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.agent == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install --no-cache-dir -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  console-checks:
+    name: Console typecheck, tests & build
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.console == 'true' || needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test -- --run
+      - run: npm run build
+
+  compose-integration:
+    name: Compose build & E2E smoke tests
+    needs:
+      - changes
+      - secret-scan
+      - contract-specs
+      - platform-tests
+      - anomaly-tests
+      - forecast-tests
+      - knowledge-tests
+      - agent-tests
+      - console-checks
+    if: |
+      always() &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') &&
+      (github.event_name == 'push' || needs.changes.outputs.infra == 'true' || needs.changes.outputs.contracts == 'true')
+    runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate ephemeral CI .env
+        run: |
+          cat <<'EOF' > .env
+          DB_PASSWORD=ci-postgres-password-not-for-prod
+          JWT_SECRET=ci-only-jwt-secret-at-least-32-characters-long
+          MLFLOW_TRACKING_URI=http://mlflow:5000
+          VITE_API_BASE=http://127.0.0.1:8080
+          EOF
+      - name: Build and start Compose stack (tagged with commit SHA)
+        run: |
+          docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d
+      - name: Wait for gateway and services health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/gateway-health >/dev/null && curl -sf http://127.0.0.1:8080/health >/dev/null; then
+              echo "Gateway and platform healthy"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker compose --env-file .env -f infra/compose.yaml --profile apps logs --tail=80
+          exit 1
+      - name: Run integration tests
+        run: |
+          pip install --no-cache-dir -r tests/integration/requirements.txt
+          python -m pytest tests/integration -q
+      - name: Teardown Compose stack
+        if: always()
+        run: |
+          docker compose --env-file .env -f infra/compose.yaml --profile apps down -v

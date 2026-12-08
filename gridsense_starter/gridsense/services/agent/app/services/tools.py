@@ -63,8 +63,9 @@ class KnowledgeArgs(_Args):
 
 # ------------------------------------------------------------------------------------------- context + result
 def _http_json(method: str, url: str, token: str | None, request_id: str | None,
-               body: dict | None = None, timeout: float = config.TOOL_TIMEOUT_S) -> dict:
-    """Small JSON-over-HTTP helper. Raises on any HTTP / network error."""
+               body: dict | None = None, timeout: float = config.TOOL_TIMEOUT_S,
+               max_get_retries: int = 2) -> dict:
+    """Small JSON-over-HTTP helper with bounded retries for safe idempotent GETs only."""
     headers = {"Accept": "application/json", "User-Agent": f"gridsense-agent/{config.MODEL_VERSION}"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -74,9 +75,24 @@ def _http_json(method: str, url: str, token: str | None, request_id: str | None,
     if body is not None:
         data = json.dumps(body).encode()
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode() or "{}")
+    attempts = (max_get_retries + 1) if method.upper() == "GET" else 1
+    last_exc: Exception | None = None
+    for attempt in range(attempts):
+        req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode() or "{}")
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code < 500 or attempt + 1 >= attempts:
+                raise
+            time.sleep(0.15 * (attempt + 1))
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_exc = exc
+            if attempt + 1 >= attempts:
+                raise
+            time.sleep(0.15 * (attempt + 1))
+    raise last_exc or RuntimeError("HTTP request failed")
 
 
 @dataclass

@@ -24,6 +24,9 @@ CREATE TABLE weather (
   zone TEXT NOT NULL, ts_start TIMESTAMPTZ NOT NULL,
   temp_c DOUBLE PRECISION, humidity_pct DOUBLE PRECISION, PRIMARY KEY (zone, ts_start));
 
+CREATE TABLE holidays (
+  day DATE PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+
 CREATE TABLE quarantine_rows (
   id BIGSERIAL PRIMARY KEY, source_file TEXT, row_number BIGINT, reason TEXT NOT NULL,
   raw_row TEXT, ingested_at TIMESTAMPTZ NOT NULL DEFAULT now());
@@ -67,9 +70,14 @@ CREATE TABLE agent_steps (
   args JSONB, result JSONB, ts TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (run_id, step_no));
 
 CREATE TABLE tickets (
-  ticket_id TEXT PRIMARY KEY, run_id TEXT, priority DOUBLE PRECISION, status TEXT NOT NULL,
+  ticket_id TEXT PRIMARY KEY, run_id TEXT UNIQUE, priority DOUBLE PRECISION, status TEXT NOT NULL,
   approved_by TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 
 CREATE TABLE audit_log (
   id BIGSERIAL PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, object TEXT,
   ts TIMESTAMPTZ NOT NULL DEFAULT now(), request_id TEXT, detail JSONB);
+
+CREATE INDEX idx_meter_readings_ts ON meter_readings (ts_start);
+CREATE INDEX idx_clean_load_ts ON clean_load (ts_start);
+CREATE INDEX idx_forecasts_feeder_ts ON forecasts (feeder_id, target_ts);
+CREATE INDEX idx_anomaly_scores_meter ON anomaly_scores (meter_id, scored_at DESC);

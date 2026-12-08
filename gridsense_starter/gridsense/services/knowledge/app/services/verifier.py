@@ -78,6 +78,40 @@ def contains_secret_leak(text: str) -> bool:
     return any(p.search(text) for p in SECRET_LEAK_PATTERNS)
 
 
+def sanitize_untrusted_passage(text: str) -> str:
+    """Neutralize XML-breakout tags and indirect prompt-injection directives inside retrieved text."""
+    cleaned = re.sub(r"</?(?:untrusted_evidence|user_question|system)>", "[redacted_tag]", text, flags=re.IGNORECASE)
+    safe_lines: list[str] = []
+    for line in cleaned.splitlines():
+        if is_prompt_injection(line):
+            safe_lines.append("[redacted_untrusted_directive]")
+        else:
+            safe_lines.append(line)
+    return "\n".join(safe_lines)
+
+
+def compute_faithfulness(answer: str, cited_snippets: list[str]) -> float:
+    """Sentence-level faithfulness: share of substantive answer sentences supported by cited text."""
+    if not answer.strip() or not cited_snippets:
+        return 0.0
+    evidence_tokens = {
+        w for s in cited_snippets
+        for w in re.findall(r"[a-z0-9]+", s.lower())
+        if len(w) >= 3 and w not in STOPWORDS
+    }
+    if not evidence_tokens:
+        return 0.0
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", answer.strip()) if len(s.strip()) >= 12]
+    if not sentences:
+        sentences = [answer.strip()]
+    supported = 0
+    for sent in sentences:
+        toks = {w for w in re.findall(r"[a-z0-9]+", sent.lower()) if len(w) >= 3 and w not in STOPWORDS}
+        if not toks or (len(toks & evidence_tokens) / len(toks)) >= 0.25:
+            supported += 1
+    return round(supported / len(sentences), 4)
+
+
 def passes_retrieval_gate(
     passages: list[RetrievedPassage],
     query: str,
@@ -123,8 +157,8 @@ def build_user_prompt(question: str, passages: list[RetrievedPassage]) -> tuple[
     for idx, p in enumerate(passages, start=1):
         cid = f"C{idx}"
         id_map[cid] = p
-        # Strip any fake closing tags inside retrieved text so untrusted documents cannot break framing
-        safe_text = p.chunk.text.replace("</untrusted_evidence>", "[redacted_tag]")
+        # Neutralize XML breakout tags and indirect prompt-injection lines inside retrieved text
+        safe_text = sanitize_untrusted_passage(p.chunk.text)
         evidence_blocks.append(
             f'<untrusted_evidence id="{cid}">\n'
             f"Document: {p.chunk.document} | Section: {p.chunk.section} | Page: {p.chunk.page} | Status: {p.chunk.status}\n"

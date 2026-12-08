@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import csv
+from dataclasses import replace
 import io
 import re
 from pathlib import Path
@@ -81,7 +82,7 @@ def ingest_document(
             version=body.version, effective=body.effective, status=body.status,
             doc_type="DATA",
         )
-        parsed.source_file = Path(body.csv_filename or f"{doc_id}.csv").name
+        parsed = replace(parsed, source_file=Path(body.csv_filename or f"{doc_id}.csv").name)
     elif body.content_base64:
         try:
             raw_bytes = base64.b64decode(body.content_base64, validate=True)

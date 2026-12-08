@@ -13,8 +13,8 @@ import pandas as pd
 from app.core import config
 
 
-def save_model(model, info: dict, make_champion: bool = True) -> str:
-    """Save one trained model under its version. Returns the folder path."""
+def save_model(model, info: dict, make_champion: bool = False) -> str:
+    """Save one trained model under its version. Never auto-promotes unless explicitly requested."""
     folder = config.MODEL_DIR / config.MODEL_VERSION
     folder.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, folder / "supervised.joblib")

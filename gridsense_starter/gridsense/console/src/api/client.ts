@@ -8,12 +8,27 @@ export type ApiError = {
 };
 
 type ApiErrorEnvelope = { code: string; message: string; request_id: string };
-const unavailableMessage = "Anomaly service is not reachable or not ready. Try again shortly.";
+
+function unavailableMessageFor(path: string): string {
+  if (path.startsWith("/api/v1/anomalies")) return "Anomaly service is not reachable or not ready. Try again shortly.";
+  if (path.startsWith("/api/v1/forecast")) return "Forecast service is not reachable or not ready. Try again shortly.";
+  if (path.startsWith("/api/v1/ask") || path.startsWith("/api/v1/documents") || path.startsWith("/api/v1/chat") || path.startsWith("/api/v1/skills")) {
+    return "Knowledge service is not reachable or not ready. Try again shortly.";
+  }
+  if (path.startsWith("/api/v1/triage") || path.startsWith("/api/v1/runs") || path.startsWith("/api/v1/briefing") || path.startsWith("/api/v1/complaints")) {
+    return "Operations Agent service is not reachable or not ready. Try again shortly.";
+  }
+  return "GridSense service is not reachable or not ready. Try again shortly.";
+}
 
 let bearerToken: string | null = null;
 
 export function setApiToken(token: string | null): void {
   bearerToken = token;
+}
+
+export function getApiToken(): string | null {
+  return bearerToken;
 }
 
 function requestId(): string {
@@ -49,7 +64,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "DELETE", body?
       name: "ApiError",
       status: 0,
       code: "service_unavailable",
-      message: unavailableMessage,
+      message: unavailableMessageFor(path),
       requestId: id,
     } satisfies ApiError;
   }
@@ -63,7 +78,7 @@ async function request<T>(path: string, method: "GET" | "POST" | "DELETE", body?
         name: "ApiError",
         status: response.status,
         code: "service_unavailable",
-        message: unavailableMessage,
+        message: unavailableMessageFor(path),
         requestId: envelope?.request_id ?? responseId,
       } satisfies ApiError;
     }
