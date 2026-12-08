@@ -24,7 +24,10 @@ Prompt card: `docs/model_cards/operations-agent.md`. Runbook: `docs/runbooks/ope
 |---|---|---|---|
 | POST | `/api/v1/triage` | operator | 202 Run; ends `pending_approval` or `escalated` |
 | GET | `/api/v1/runs?status=` | operator | list |
+| GET | `/api/v1/tickets?status=` | operator or admin via Platform gateway | issued tickets, including tickets whose triage is archived |
+| GET | `/api/v1/tickets?status=` | operator or admin via Platform gateway | issued tickets, including tickets whose triage is archived |
 | GET | `/api/v1/runs/{run_id}` | operator | full step trace, plan, priority_breakdown, feeder, ticket, decision |
+| DELETE | `/api/v1/runs/{run_id}` | operator or admin via Platform gateway | soft-delete from active views; audit history and existing ticket are retained |
 | POST | `/api/v1/runs/{run_id}/approve` | operator | `approved_by` must equal JWT `sub` (403); 409 on conflicting decision; idempotent |
 | POST | `/api/v1/briefing` | operator | forecast summary + top anomalies + open runs/tickets, degraded sections |
 | GET | `/api/v1/complaints` | operator | inbox feed (additive) |

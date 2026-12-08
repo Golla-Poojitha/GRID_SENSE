@@ -11,7 +11,7 @@ from app.core.logging import log_event
 from app.core.middleware import METRICS
 from app.core.security import User, require_role
 from app.schemas.agent import (Briefing, ComplaintIn, ComplaintItem, ComplaintList, Decision, Run, RunDetail,
-                               RunList)
+                               RunDeleted, RunList, Ticket, TicketList)
 from app.services.tools import _http_json
 
 router = APIRouter(prefix="/api/v1")
@@ -22,7 +22,8 @@ operator = require_role("operator")
 def _run_summary(r: dict) -> Run:
     return Run(run_id=r["run_id"], status=r["status"], priority_score=r.get("priority_score"),
                escalation_reason=r.get("escalation_reason"), complaint_id=r.get("complaint_id"),
-               created_at=r.get("created_at"), ticket_id=(r.get("ticket") or {}).get("ticket_id"))
+               created_at=r.get("created_at"),
+               ticket_id=r.get("ticket_id") or (r.get("ticket") or {}).get("ticket_id"))
 
 
 @router.post("/triage", response_model=Run, status_code=202)
@@ -48,12 +49,27 @@ def list_runs(request: Request, status: str | None = Query(default=None, max_len
     return RunList(items=[_run_summary(r) for r in request.app.state.store.list_runs(status)])
 
 
+@router.get("/tickets", response_model=TicketList)
+def list_tickets(request: Request, status: str | None = Query(default=None, max_length=30),
+                  user: User = Depends(operator)) -> TicketList:
+    """List tickets created by approved operation runs, including tickets whose triage was archived."""
+    return TicketList(items=[Ticket(**ticket) for ticket in request.app.state.store.list_tickets(status)])
+
+
 @router.get("/runs/{run_id}", response_model=RunDetail)
 def get_run(run_id: str, request: Request, user: User = Depends(operator)) -> RunDetail:
     run = request.app.state.store.get_run(run_id)
     if run is None:
         raise ApiError(404, "not_found", f"run {run_id} not found")
     return RunDetail(**{k: v for k, v in run.items() if k in RunDetail.model_fields})
+
+
+@router.delete("/runs/{run_id}", response_model=RunDeleted)
+def delete_run(run_id: str, request: Request, user: User = Depends(operator)) -> RunDeleted:
+    """Soft-delete a triage from active views; retain audit history and any created ticket."""
+    if not request.app.state.store.soft_delete_run(run_id, user.sub, request.state.request_id):
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    return RunDeleted(run_id=run_id)
 
 
 @router.post("/runs/{run_id}/approve", response_model=Run)

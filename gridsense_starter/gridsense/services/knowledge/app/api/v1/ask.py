@@ -17,7 +17,10 @@ router = APIRouter(tags=["knowledge"])
 
 
 def _service_get(url: str, token: str) -> dict:
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=8) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -25,12 +28,14 @@ def _service_get(url: str, token: str) -> dict:
 @router.get("/reports/models")
 def model_report(request: Request, _user: dict = Depends(require_role("operator", "admin"))):
     """Compose a report from live forecast and anomaly outputs, preserving both model versions."""
-    token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     try:
-        forecast = _service_get(f"{config.FORECAST_API_URL}/api/v1/forecast/summary", token)
-        anomalies = _service_get(f"{config.ANOMALY_API_URL}/api/v1/anomalies?top_k=10", token)
-        forecast_model = _service_get(f"{config.FORECAST_API_URL}/model-info", token)
-        anomaly_model = _service_get(f"{config.ANOMALY_API_URL}/model-info", token)
+        from app.services.skill_runtime import _gateway_call
+        forecast = _gateway_call(request, "GET", "/api/v1/forecast/summary")
+        anomalies = _gateway_call(request, "GET", "/api/v1/anomalies?top_k=10")
+        forecast_model = _service_get(f"{config.FORECAST_API_URL}/model-info", "")
+        anomaly_model = _service_get(f"{config.ANOMALY_API_URL}/model-info", "")
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=503, detail="Forecast or anomaly service is unavailable")
     return {

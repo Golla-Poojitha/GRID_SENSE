@@ -338,9 +338,15 @@ services:
       EMBEDDING_BACKEND: ${KNOWLEDGE_EMBEDDING_BACKEND:-hash}
       USE_RERANKER: "false"
       DOCS_DIR: /app/data/raw/documents
+      CURATED_DOCS_DIR: /app/curated-documents
       INDEX_DIR: /app/index
+      GATEWAY_API_URL: http://gateway:8080
+      FORECAST_API_URL: http://forecast-api:8000
+      ANOMALY_API_URL: http://anomaly-api:8000
+      AGENT_API_URL: http://agent-api:8000
     volumes:
       - ../data/raw/documents:/app/data/raw/documents:ro
+      - ../services/knowledge/docs:/app/curated-documents:ro
       - knowledge-index:/app/index
     ports:
       - "127.0.0.1:8003:8000"

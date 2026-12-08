@@ -195,6 +195,32 @@ def test_csv_ingestion_and_skills_default_permissions(client) -> None:
     assert {"knowledge_qa", "forecast_assessment", "anomaly_assessment", "operations_triage"} <= skill_ids
     assert "csv_ingestion" not in skill_ids
 
+    admin_skills = {s["id"] for s in client.get("/api/v1/skills", headers=auth_headers(role="admin")).json()["skills"]}
+    assert {"operations_triage", "operations_approve", "csv_ingestion"} <= admin_skills
+    planner_skills = {s["id"] for s in client.get("/api/v1/skills", headers=auth_headers(role="planner")).json()["skills"]}
+    assert not {"operations_triage", "operations_approve"} & planner_skills
+
+
+def test_chat_replaces_model_emitted_operation_markup_with_plain_language(client, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.core import config
+
+    class TaggingModel:
+        def generate_text(self, *_args, **_kwargs):
+            return SimpleNamespace(
+                content='<operations_triage>{"meter_id":"M000337","description":"attacked by surjayan"}</operations_triage>'
+            )
+
+    monkeypatch.setattr(config, "LLM_API_KEY", "test-key-for-stub")
+    client.app.state.llm_client = TaggingModel()
+    response = client.post("/api/v1/chat", json={"message": "Can you create a report?", "active_skills": []},
+                           headers=auth_headers(role="admin"))
+    assert response.status_code == 200
+    reply = response.json()["messages"][-1]["content"]
+    assert "<operations_triage>" not in reply
+    assert '"meter_id"' not in reply
+    assert "nothing was submitted" in reply
+
 
 def test_indirect_prompt_injection_inside_document_is_neutralized(client) -> None:
     from app.services.verifier import compute_faithfulness, sanitize_untrusted_passage

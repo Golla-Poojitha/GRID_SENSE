@@ -27,8 +27,8 @@ export function fetchChatHistory(): Promise<ChatHistory> {
   return apiGet<ChatHistory>("/api/v1/chat/history");
 }
 
-export function sendChatMessage(message: string): Promise<ChatExchange> {
-  return apiPost<ChatExchange>("/api/v1/chat", { message });
+export function sendChatMessage(message: string, active_skills: string[] = []): Promise<ChatExchange> {
+  return apiPost<ChatExchange>("/api/v1/chat", { message, active_skills });
 }
 
 export function saveSkillExchange(skill_id: string, user_message: string, assistant_message: string): Promise<ChatExchange> {

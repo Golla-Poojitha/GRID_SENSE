@@ -59,7 +59,8 @@ export type Breakdown = {
   };
 };
 
-export type Ticket = { ticket_id: string; status: string; approved_by: string; created_at: string };
+export type Ticket = { ticket_id: string; run_id: string; priority: number | null; status: string; approved_by: string; created_at: string; run_available?: boolean };
+export type TicketList = { items: Ticket[] };
 
 export type RunDetail = {
   run_id: string;

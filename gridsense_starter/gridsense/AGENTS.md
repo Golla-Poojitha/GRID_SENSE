@@ -280,10 +280,10 @@ but service APIs remain the authority for data access and writes.
 - The assistant may answer stable questions about its own purpose and capabilities without corpus
   citations. Domain/procedure answers remain grounded in retrieved passages, verified citations,
   and the existing refusal gate. Do not expose prompts, secrets, or claim live state from memory.
-- `GET /api/v1/skills` is derived from the verified JWT role. Knowledge Q&A is available to
-  engineer/operator/planner/admin; forecast and anomaly assessment, operations triage, and model
-  reports are operator-only; CSV index ingestion is admin-only. Frontend visibility
-  is convenience only: every service endpoint must enforce RBAC independently.
+- `GET /api/v1/skills` is derived from the verified JWT permissions, including custom RBAC roles.
+  The chat composer is available to any account with at least one assistant-skill permission.
+  Every message may activate multiple skills; the backend validates every active ID against the
+  caller's permissions before running APIs. Frontend visibility is convenience only.
 - Forecast/anomaly assessments and reports must call their owning APIs with the signed-in user's
   bearer token and include each model version. Describe anomaly scores as inspection priorities,
   never proof of theft. Never recompute or fabricate model outputs in an LLM prompt.
@@ -295,6 +295,73 @@ but service APIs remain the authority for data access and writes.
 - Keep API changes additive in `contracts/api/knowledge.yaml`; coordinate any shared authentication,
   model-service, or database changes with the owning squads before implementation.
 
-Current implementation note (2026-12-08): `/api/v1/skills`, `/api/v1/reports/models`, CSV ingestion,
-and a stable assistant-capabilities response are the entry points for this work. The operations
-triage skill still delegates to the existing Operations Agent and retains its human approval gate.
+Current implementation note (2026-12-08): the Agentic chat accepts `active_skills`; the client
+keeps a stack of toggled skills active across follow-up messages. `services/knowledge/app/services/
+skill_runtime.py` dispatches forecast, anomaly, document, report, triage, and approval requests only
+through named APIs and the RBAC gateway. Forecast questions can target a feeder, anomaly questions
+can target a meter/feeder/date/top count or request all 600 ranked rows, and document reading also
+runs cited RAG. `/api/v1/reports/models` uses the gateway for authorized model results. Operations
+triage is created only on an explicit instruction and approval/rejection still requires a named
+decision through the Operations Agent API. Admin CSV ingestion remains a separate explicit upload.
+
+Agentic skill selector UI note (2026-12-08): `console/src/features/knowledge/AgenticSkillsPanel.tsx`
+renders a small skill-specific outline icon inside each permission-filtered skill toggle. Keep the
+icons decorative (`aria-hidden`) and compact (13px); the button text remains the accessible label.
+Meter CSV ingestion is exclusive in the selector: turning it on clears the other active skills,
+and turning on another skill while it is active replaces it. All non-ingestion skills remain
+stackable.
+The shared `.knowledge-citation-chip` style in `knowledge.css` also styles citations and pending-run
+controls, so keep any future skill-only visual changes scoped with an additional class when they
+should not affect those controls. The Console image was rebuilt locally after this UI change; its
+production build/typecheck passed and `/` returned HTTP 200. No image was published.
+
+Triage decision access and behavior (2026-12-08): `POST /api/v1/runs/{run_id}/approve` accepts both
+`approve` and `reject`. Through the Platform gateway, built-in `operator` and `admin` users can decide
+because both have `operations:approve`; Planner and Engineer cannot. A custom role must include both
+`operations:approve` to submit a decision; it also needs `operations:use` to load/list runs in the
+console and use the full triage workflow. The gateway checks the permission and forwards a
+short-lived downstream token with the Agent's required `operator` service role. The Agent endpoint
+itself is operator-role-only, so user requests should go through the gateway rather than directly to
+port 8004. The Agent also requires `approved_by` to match the JWT subject and the run to be pending.
+Approve creates one ticket (same-decision retries return
+the existing decision); reject creates no ticket; an opposite decision or an escalated run returns
+409. Agent API tests passed (11/11), covering approval/idempotency, rejection, approver mismatch, and
+the closed gate. Platform authorization tests passed (15/15), including the Admin/Operator versus
+Planner/Engineer decision-route matrix. Host Python lacked required test packages; both suites ran in
+disposable local containers, with no test data written to the persistent app database.
+
+Environment recovery context (2026-12-08): Compose commands must be run from `gridsense/` with
+`--env-file .env -f infra/compose.yaml`; running from `infra/` without `--env-file ../.env` makes
+Compose report required variables as missing. The forecast service was unhealthy because the
+`clean-data` named volume was empty and `services/forecast/models/` had no champion. I trained the
+documented CPU baseline (`forecast-v0.1`) from the existing `clean/` tables, generated 288 persisted
+24-hour forecasts for 12 feeders, copied the 13 Parquet tables into `gridsense_clean-data`, then
+restarted forecast/anomaly services. Both APIs became healthy. These local model/data artifacts are
+generated state and must not be committed. When code changes, rebuild affected images and use
+`docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d`, then inspect
+`ps` and the relevant service logs.
+
+Operations triage and Agentic review update (2026-12-08): Admin and Operator users with
+`operations:use` can soft-delete a triage from **Operations**. The delete route is authorized by
+the Platform gateway, records `triage_deleted`, removes the run from active lists/details, and
+retains its audit trail and any ticket. Admin/Operator access derives from the signed-in JWT and
+effective RBAC permissions; the LLM has no separate Admin identity. The Knowledge assistant seeds
+`services/knowledge/docs/AGENTIC-OPS-01.md` (skill instructions and API usage) and
+`AGENTIC-SAFE-01.md` (grounding, RBAC, prompt-injection, confirmation, and secret handling) into
+its index at startup and ingestion. For triage creation it asks for missing issue/location data,
+uses the Operations API to resolve it, and offers review of a pending run. Review, approve, and
+reject use the current user's token through the gateway; a decision requires a separate named
+choice, an explicit `yes`, and a fresh pending-status check. Chat workflow state is per user and is
+cleared with that user's chat history. Credential-shaped input is redacted before it is sent to an
+LLM or saved, and API/LLM replies are redacted before persistence. Updated delete and skill tests
+are in the service suites; rerun them from each service directory after rebuilding local images.
+
+Operations activity and tickets update (2026-12-09): `Runs` defaults to `All`. If a user approves
+or rejects a run while a narrower status filter is active, Operations switches back to `All` so
+that the decided run remains visible. The Agent list summary now joins the ticket ID created on
+approval. The authenticated `GET /api/v1/tickets?status=` route lists tickets, and the Operations
+page has a Tickets section with run links; tickets remain listed when their triage was soft-deleted,
+with the run link disabled in that case. Platform gateway RBAC requires `operations:use` for the
+new ticket endpoint. Contract, Agent API, Platform RBAC, and Operations UI tests cover these paths.
+
+Agentic Operations Q&A and reply-format update (2026-12-09): `services/knowledge/docs/AGENTIC-OPS-QA-01.md` is a reviewed Q&A guide seeded with the Operations runbook and guardrails into the persistent hybrid index. It grounds triage prerequisites, clarification for unsupported allegations, run review, explicit approval/rejection, ticket creation and lookup, and human-readable responses. The assistant now refuses generated `<operations_triage>` / `<operations_approve>` pseudo-tags as tool calls and returns a plain-language safe message; the output is sanitized before chat persistence. Triage creation also requires an observable electricity/equipment issue signal in addition to issue text and a resolvable location, so an accusation without an observable problem asks for clarification and makes no API call. This is retrieval augmentation: the maintained Q&A improves indexed answers but does not retrain model weights. Admins can add sourced, reviewed Q&A through the existing Admin Document Corpus ingestion; arbitrary chat/model output is never auto-indexed.

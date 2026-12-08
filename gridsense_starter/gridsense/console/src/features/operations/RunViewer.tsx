@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useDecision, useRun } from "./api";
+import { useDecision, useDeleteRun, useRun } from "./api";
 import { EmptyState, ErrorState, LoadingState } from "./StateViews";
 import type { PriorityComponent, RunDetail, Step } from "./types";
 
@@ -18,6 +18,22 @@ function subjectFromToken(): string | null {
     return null;
   } catch {
     return null;
+  }
+}
+
+function canDeleteTriage(): boolean {
+  try {
+    const token = window.sessionStorage.getItem("gridsense.access_token");
+    const payload = token?.split(".")[1];
+    if (!payload) return false;
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded: unknown = JSON.parse(window.atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    if (!decoded || typeof decoded !== "object" || !("role" in decoded)) return false;
+    const hasOperations = !("permissions" in decoded) || !Array.isArray(decoded.permissions)
+      || decoded.permissions.includes("operations:use");
+    return hasOperations && (decoded.role === "admin" || decoded.role === "operator");
+  } catch {
+    return false;
   }
 }
 
@@ -103,11 +119,14 @@ function PlanCard({ detail }: { detail: RunDetail }) {
   </section>;
 }
 
-function RunDetails({ detail }: { detail: RunDetail }) {
+function RunDetails({ detail, onDeleted, onDecisionSuccess }: { detail: RunDetail; onDeleted: () => void; onDecisionSuccess: () => void }) {
   const [confirming, setConfirming] = useState<"approve" | "reject" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [notes, setNotes] = useState("");
   const decision = useDecision();
+  const deletion = useDeleteRun();
   const approvedBy = subjectFromToken();
+  const mayDelete = canDeleteTriage();
   const canDecide = detail.status === "pending_approval";
 
   function confirmDecision() {
@@ -116,7 +135,7 @@ function RunDetails({ detail }: { detail: RunDetail }) {
       decision: confirming, approved_by: approvedBy,
     };
     if (notes.trim()) body.notes = notes.trim();
-    decision.mutate({ runId: detail.run_id, body }, { onSuccess: () => { setConfirming(null); setNotes(""); } });
+    decision.mutate({ runId: detail.run_id, body }, { onSuccess: () => { setConfirming(null); setNotes(""); onDecisionSuccess(); } });
   }
 
   return <div className="ops-run-detail">
@@ -145,11 +164,14 @@ function RunDetails({ detail }: { detail: RunDetail }) {
       <p>{approvedBy ? `Approving as ${approvedBy}` : "The operator identity could not be read from the current JWT."}</p>
       {detail.ticket && <p>Ticket {detail.ticket.ticket_id} · {detail.ticket.status}</p>}
       {decision.isError && <ErrorState error={decision.error} />}
+      {deletion.isError && <ErrorState error={deletion.error} />}
       <div className="ops-decision-buttons"><button className="ops-button ops-button-primary" type="button"
         disabled={!canDecide || decision.isPending} onClick={() => { decision.reset(); setConfirming("approve"); }}>Approve</button>
         <button className="ops-button ops-button-danger" type="button" disabled={!canDecide || decision.isPending}
           onClick={() => { decision.reset(); setConfirming("reject"); }}>Reject</button></div>
-      {!canDecide && <small>Decisions are available only while a run is pending approval.</small>}
+      {!canDecide && <small role="status">{detail.status === "escalated"
+        ? "This run was escalated and cannot be approved or rejected. Submit a new triage with a clear complaint and a known feeder, meter, or area."
+        : `This run is ${detail.status.replace(/_/g, " ")}. Decisions are available only while a run is pending approval.`}</small>}
       {confirming && <div className="ops-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ops-confirm-title">
         <h4 id="ops-confirm-title">Confirm {confirming === "approve" ? "approval" : "rejection"}</h4>
         <p>Run {detail.run_id} · priority {detail.priority_score?.toFixed(3) ?? "—"} · crew {detail.plan?.crew_recommendation ?? "—"}</p>
@@ -160,14 +182,31 @@ function RunDetails({ detail }: { detail: RunDetail }) {
           <button className="ops-button ops-button-subtle" type="button" disabled={decision.isPending}
             onClick={() => setConfirming(null)}>Cancel</button></div>
       </div>}
+      {mayDelete && <div className="ops-triage-delete">
+        <button className="ops-button ops-button-danger" type="button" disabled={deletion.isPending}
+          onClick={() => setConfirmDelete(true)}>{deletion.isPending ? "Deleting…" : "Delete triage"}</button>
+        {confirmDelete && <div className="ops-confirm-dialog" role="alertdialog" aria-modal="true" aria-label="Confirm triage deletion">
+          <p>Remove {detail.run_id} from active triage views? Its audit history is retained, and any ticket stays open.</p>
+          <div className="ops-decision-buttons"><button className="ops-button ops-button-danger" type="button"
+            disabled={deletion.isPending} onClick={() => deletion.mutate(detail.run_id, {
+              onSuccess: () => { setConfirmDelete(false); onDeleted(); },
+            })}>{deletion.isPending ? "Deleting…" : "Confirm delete"}</button>
+            <button className="ops-button ops-button-subtle" type="button" disabled={deletion.isPending}
+              onClick={() => setConfirmDelete(false)}>Cancel</button></div>
+        </div>}
+      </div>}
     </section>
   </div>;
 }
 
-export default function RunViewer({ runId }: { runId: string | null }) {
+export default function RunViewer({ runId, onDeleted = () => undefined, onDecisionSuccess = () => undefined }: {
+  runId: string | null; onDeleted?: () => void; onDecisionSuccess?: () => void;
+}) {
   const query = useRun(runId);
   if (!runId) return <aside className="ops-viewer"><EmptyState>Select or triage a run to review its evidence and plan.</EmptyState></aside>;
   if (query.isPending) return <aside className="ops-viewer"><LoadingState label="Loading run details…" /></aside>;
   if (query.isError) return <aside className="ops-viewer"><ErrorState error={query.error} onRetry={() => void query.refetch()} /></aside>;
-  return <aside className="ops-viewer" aria-label={`Run details ${query.data.run_id}`}><RunDetails detail={query.data} /></aside>;
+  return <aside className="ops-viewer" aria-label={`Run details ${query.data.run_id}`}>
+    <RunDetails detail={query.data} onDeleted={onDeleted} onDecisionSuccess={onDecisionSuccess} />
+  </aside>;
 }
