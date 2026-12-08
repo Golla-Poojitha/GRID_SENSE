@@ -290,7 +290,7 @@ services:
       ANOMALY_MODEL_VERSION: ${ANOMALY_MODEL_VERSION:-candidate-${IMAGE_TAG:-local}}
     volumes:
       - ../data/raw:/app/data/raw:ro
-      - clean-data:/app/clean:ro
+      - clean-data:/app/clean:rw
       - ../services/anomaly/models:/models:ro
     ports:
       - "127.0.0.1:8005:8000"

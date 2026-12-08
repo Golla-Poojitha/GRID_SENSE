@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../../api/client";
+import { formatIstDateTime } from "../../shared/format";
+import { RichText } from "../../shared/RichText";
 import { deleteChatHistory, fetchChatHistory, sendChatMessage } from "./api";
 import type { ChatMessage } from "./types";
 
@@ -66,9 +68,9 @@ export function AgenticChat({ canAsk }: { canAsk: boolean }) {
       {messages.length === 0 && !history.isLoading && <p className="knowledge-muted">Your conversation will appear here and be saved to your account.</p>}
       {messages.map((message) => <article key={message.id} className={`agentic-chat-message ${message.role}`}>
         <div className="agentic-chat-message-meta"><strong>{message.role === "user" ? "You" : "GridSense assistant"}</strong>
-          <span>{message.role === "assistant" ? sourceLabel(message.source) : new Date(message.created_at).toLocaleString()}</span>
+          <span>{message.role === "assistant" ? sourceLabel(message.source) : formatIstDateTime(message.created_at)}</span>
         </div>
-        <p>{message.content}</p>
+        <RichText text={message.content} />
       </article>)}
       {busy && <div className="agentic-chat-message assistant" role="status"><strong>GridSense assistant</strong><p>Thinking…</p></div>}
     </div>

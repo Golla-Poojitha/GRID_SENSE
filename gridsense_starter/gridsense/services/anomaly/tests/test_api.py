@@ -26,6 +26,7 @@ def test_detail(client, auth_headers):
     r=client.get("/api/v1/anomalies/%20m000001%20",headers=auth_headers)
     assert r.status_code==200
     assert len(r.json()["history_kwh"])==28 and r.json()["meter_id"]=="M000001"
+    assert isinstance(r.json()["reasons"], list) and len(r.json()["reasons"]) > 0
     assert_error(client.get("/api/v1/anomalies/M999999",headers=auth_headers),404)
     assert client.get("/api/v1/anomalies/bad",headers=auth_headers).status_code==422
     assert_error(client.get("/api/v1/anomalies/M000001"),401)

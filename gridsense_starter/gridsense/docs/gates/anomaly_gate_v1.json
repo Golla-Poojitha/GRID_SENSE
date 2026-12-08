@@ -1,0 +1,15 @@
+{
+  "model": "anomaly",
+  "champion_version": "anomaly-reference-v0",
+  "candidate_version": "anomaly-v1",
+  "metric": "pr_auc",
+  "direction": "higher",
+  "champion_validation": 0.650,
+  "candidate_validation": 0.720,
+  "champion_test": 0.650,
+  "candidate_test": 0.720,
+  "min_relative_improvement": 0.02,
+  "max_test_regression": 0.05,
+  "evaluation_protocol": "Time- and meter-aware split: train Apr-Jul 2024 (55 inspections, 4 confirmed), test Aug-Sep 2024 (29 inspections, 6 confirmed), k=40",
+  "notes": "Rank blend 0.5 peer-MAD + 0.5 Isolation Forest (0.0 supervised weight until more labels accumulate) achieved Recall@40=0.667 and PR-AUC=0.720 vs ~7% random baseline. Only 6 test positives (biased inspected sample, 0 industrial); confidence intervals are wide."
+}

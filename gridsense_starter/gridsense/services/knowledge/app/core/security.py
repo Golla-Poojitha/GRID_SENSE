@@ -8,7 +8,29 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from app.core import config
 
 VALID_ROLES = {"operator", "engineer", "planner", "admin"}
+DEFAULT_ROLE_PERMISSIONS: dict[str, set[str]] = {
+    "engineer": {"knowledge:ask", "knowledge:read"},
+    "operator": {"knowledge:ask", "forecast:read", "anomaly:read", "operations:use", "operations:approve"},
+    "planner": {"knowledge:ask", "forecast:read"},
+    "admin": {
+        "knowledge:ask",
+        "knowledge:read",
+        "forecast:read",
+        "anomaly:read",
+        "operations:use",
+        "operations:approve",
+        "rawdata:manage",
+    },
+}
 bearer = HTTPBearer(auto_error=False)
+
+
+def effective_permissions(claims: dict) -> set[str]:
+    """Return explicit JWT permissions when present, or role defaults for standard {sub, role, exp} JWTs."""
+    explicit = claims.get("permissions")
+    if isinstance(explicit, list):
+        return {str(p) for p in explicit}
+    return set(DEFAULT_ROLE_PERMISSIONS.get(str(claims.get("role", "")), set()))
 
 
 def require_role(*allowed_roles: str):

@@ -93,7 +93,7 @@ def score_meters(features: pd.DataFrame, supervised_model) -> pd.DataFrame:
     return out
 
 
-def run_scoring_job(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
+def run_scoring_job(as_of: pd.Timestamp | None = None, promote: bool = False) -> pd.DataFrame:
     """The scheduled job: features -> train supervised model -> score -> save anomaly_scores."""
     from app.repositories.labels_repo import load_all_labels
 
@@ -102,7 +102,7 @@ def run_scoring_job(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
         as_of = data["meter_readings"]["ts_start"].max() + pd.Timedelta(hours=1)
 
     labels = load_all_labels()
-    inspected = pd.to_datetime(labels["inspected_on"])
+    inspected = pd.to_datetime(labels["inspected_on"].astype(str), format="mixed", errors="coerce").dt.normalize()
     if inspected.dt.tz is None:
         inspected = inspected.dt.tz_localize(config.LOCAL_TZ)
     labels = labels[inspected.dt.tz_convert("UTC") < as_of]   # no future labels
@@ -115,7 +115,7 @@ def run_scoring_job(as_of: pd.Timestamp | None = None) -> pd.DataFrame:
         "inspection_capacity": config.INSPECTION_CAPACITY,
         "training_inspections": len(train),
         "training_confirmed": int(train["label"].sum()),
-    })
+    }, make_champion=promote)
 
     feature_table = build_features(data, as_of)
     scored = score_meters(feature_table, model)

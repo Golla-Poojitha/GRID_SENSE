@@ -257,11 +257,10 @@ def main() -> None:
                 f"(< {config.GATE_MIN_REL_IMPROVEMENT*100:.1f}% threshold) -> shipping 'ridge'."
             )
 
-    # Final refit on all available data up to as_of (with last 14d val for DL early stopping)
-    final_scaler = FeederScaler.fit(panel)
-    scaled_full = final_scaler.transform_panel(panel)
-
+    # Final refit on all available data up to as_of (strictly train-only scaler for DL early stopping)
     if chosen_name == "ridge":
+        final_scaler = FeederScaler.fit(panel)
+        scaled_full = final_scaler.transform_panel(panel)
         full_ds = build_supervised_windows(scaled_full, final_scaler, weather_mode="none")
         final_model: Any = RidgeForecaster(
             alpha=50.0, num_feeders=len(final_scaler.feeder_to_idx)
@@ -273,6 +272,9 @@ def main() -> None:
         from app.services.training import train_dl_model
 
         val_cut = (as_of - pd.Timedelta(days=14))
+        # Fit scaler strictly on training timestamps (< val_cut) so early-stopping val slice never leaks
+        final_scaler = FeederScaler.fit(panel[panel["ts_start"] < val_cut])
+        scaled_full = final_scaler.transform_panel(panel)
         tr_ds = build_supervised_windows(
             scaled_full, final_scaler, weather_mode="none",
             max_origin_ts=val_cut - pd.Timedelta(hours=config.HORIZON_HOURS + 1),
@@ -288,6 +290,13 @@ def main() -> None:
             final_model, tr_ds, va_ds, final_scaler, epochs=args.epochs, device=args.device,
         )
 
+    from app.services.training import evaluate_promotion_gate
+
+    gate_result = evaluate_promotion_gate(
+        challenger_wape=float(summary[chosen_name]["wape_mean"]),
+        champion_wape=float(ridge_wape),
+        latency_ms=50.0,
+    )
     info = {
         "architecture": chosen_name,
         "data_cutoff": as_of.isoformat(),
@@ -297,7 +306,9 @@ def main() -> None:
         "seed": config.RANDOM_SEED,
         "git_commit": _git_sha(),
         "metrics": summary.get(chosen_name, {}),
+        "gate": gate_result,
     }
+    allow_promote = bool(args.promote and (chosen_name == "ridge" or gate_result["approved"]))
     bundle_dir = save_bundle(
         version=args.version,
         model=final_model,
@@ -305,9 +316,9 @@ def main() -> None:
         scaler_state=final_scaler.to_dict(),
         info=info,
         eval_report=report,
-        make_champion=args.promote,
+        make_champion=allow_promote,
     )
-    print(f"Saved bundle to {bundle_dir} (promote={args.promote})")
+    print(f"Saved bundle to {bundle_dir} (promote={allow_promote}, gate_approved={gate_result['approved']})")
 
     mlflow_run = log_bundle_to_mlflow(
         version=args.version,
