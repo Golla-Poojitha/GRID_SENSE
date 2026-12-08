@@ -15,7 +15,9 @@ def create_app():
         try:
             from app.core import config
             from app.repositories.model_store import load_champion, load_version
-            if config.ANOMALY_MODEL_VERSION:
+            if (config.MODEL_DIR / "champion.txt").is_file():
+                app.state.model, app.state.model_info = load_champion()
+            elif config.ANOMALY_MODEL_VERSION:
                 app.state.model, app.state.model_info = load_version(config.ANOMALY_MODEL_VERSION)
             else:
                 app.state.model, app.state.model_info = load_champion()

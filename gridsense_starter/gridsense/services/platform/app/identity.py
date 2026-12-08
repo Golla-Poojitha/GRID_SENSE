@@ -33,7 +33,9 @@ def bootstrap_identity() -> None:
         for role_name, permissions in BASE_ROLE_PERMISSIONS.items():
             connection.execute(
                 """INSERT INTO platform.roles (name, base_role, permissions, is_builtin)
-                   VALUES (%s, %s, %s, TRUE) ON CONFLICT (name) DO NOTHING""",
+                   VALUES (%s, %s, %s, TRUE)
+                   ON CONFLICT (name) DO UPDATE SET base_role = EXCLUDED.base_role,
+                     permissions = EXCLUDED.permissions WHERE platform.roles.is_builtin""",
                 (role_name, role_name, sorted(permissions)),
             )
         for username, entry in users.items():

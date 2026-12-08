@@ -14,10 +14,17 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 ROLES = {"operator", "engineer", "planner", "admin"}
 BASE_ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "admin": {"platform:admin", "users:manage", "roles:manage", "forecast:read", "anomaly:read", "anomaly:feedback"},
-    "operator": {"forecast:read", "anomaly:read", "anomaly:feedback"},
+    "admin": {
+        "platform:admin", "users:manage", "roles:manage", "forecast:read", "anomaly:read",
+        "anomaly:feedback", "operations:use", "operations:approve", "knowledge:ask",
+        "knowledge:read", "knowledge:manage", "rawdata:manage",
+    },
+    "operator": {
+        "forecast:read", "anomaly:read", "anomaly:feedback", "operations:use", "operations:approve",
+        "knowledge:ask",
+    },
     "planner": {"forecast:read"},
-    "engineer": set(),
+    "engineer": {"knowledge:ask", "knowledge:read"},
 }
 ALLOWED_PERMISSIONS = set().union(*BASE_ROLE_PERMISSIONS.values())
 TOKEN_TTL_SECONDS = 3600
@@ -137,6 +144,8 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
         required = "roles:manage"
     elif route.startswith("/api/v1/platform/users"):
         required = "users:manage"
+    elif route.startswith("/api/v1/platform/datasets"):
+        required = "rawdata:manage"
     elif route.startswith("/api/v1/platform/"):
         required = "platform:admin"
     elif route.startswith("/api/v1/forecast/"):
@@ -145,6 +154,18 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
     elif route.startswith("/api/v1/anomalies"):
         required = "anomaly:feedback" if method.upper() == "POST" and route.endswith("/feedback") else "anomaly:read"
         service_role = "operator"
+    elif route in {"/api/v1/triage", "/api/v1/briefing"} or route.startswith(("/api/v1/runs", "/api/v1/complaints")):
+        required = "operations:approve" if route.endswith("/approve") else "operations:use"
+        service_role = "operator"
+    elif route.startswith("/api/v1/ask"):
+        required = "knowledge:ask"
+        service_role = "engineer" if user.get("role") == "engineer" else "operator"
+    elif route.startswith("/api/v1/documents"):
+        if method.upper() == "POST":
+            required, service_role = "knowledge:manage", "admin"
+        else:
+            required = "knowledge:read"
+            service_role = "admin" if user.get("role") == "admin" else "engineer"
     else:
         raise _http_error(403, "forbidden", "This API route is not available through the gateway")
     permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))

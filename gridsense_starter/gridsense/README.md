@@ -37,8 +37,7 @@ docs/               brief, templates for decisions, model cards, runbooks
 - Nothing in `data/` is edited in place. Cleaned data is produced by the pipeline, not by hand.
 - Every squad documents its decisions (templates in `docs/`).
 
-## What is deliberately not provided
-Forecast, Knowledge and Agent API images are still supplied by their owning squads. This starter includes the Platform API stub and Docker build, as well as the Anomaly API/console images.
+Knowledge and Operations Agent each run in their own Compose container. All services remain local; image publication and cloud deployment are intentionally out of scope.
 
 ## Start the project (Windows PowerShell)
 
@@ -59,18 +58,18 @@ docker compose --env-file .env -f infra/compose.yaml --profile jobs build foreca
 docker compose --env-file .env -f infra/compose.yaml --profile jobs run --rm --no-deps forecast-batch
 ```
 
-Then start PostgreSQL, Azurite, MLflow, Prefect, Platform, Anomaly and Forecast APIs, the Nginx gateway, unified console, and local monitoring:
+Then start PostgreSQL, Azurite, MLflow, Prefect, Platform, Anomaly, Forecast, Knowledge, and Agent APIs, the Silver candidate worker, Nginx gateway, unified console, and local monitoring:
 
 ```powershell
 docker compose --env-file .env -f infra/compose.yaml --profile apps --profile observability up --build -d
 ```
 
-Open the console at `http://127.0.0.1:5173`, gateway at `http://127.0.0.1:8080`, MLflow at `http://127.0.0.1:5000`, Prefect at `http://127.0.0.1:4200`, Prometheus at `http://127.0.0.1:9090`, and Grafana at `http://127.0.0.1:3000`. Use the configured local Argon2 user to log in. Check readiness and logs with:
+Open the unified console at `http://127.0.0.1:5173`, gateway at `http://127.0.0.1:8080`, MLflow at `http://127.0.0.1:5000`, Prefect at `http://127.0.0.1:4200`, Prometheus at `http://127.0.0.1:9090`, and Grafana at `http://127.0.0.1:3000`. Use the configured local Argon2 user to log in. The console exposes Forecast, Anomalies, Operations, Knowledge, Users & roles, and (for admins) Data & models. Check readiness and logs with:
 
 ```powershell
 docker compose --env-file .env -f infra/compose.yaml ps --all
 Invoke-RestMethod http://127.0.0.1:8080/ready
-docker compose --env-file .env -f infra/compose.yaml logs --tail 50 platform-api gateway forecast-api anomaly-api
+docker compose --env-file .env -f infra/compose.yaml logs --tail 50 platform-api gateway forecast-api anomaly-api knowledge-api agent-api candidate-worker
 ```
 
 Rerun the medallion ingestion and quality report on demand. Repeat this command to verify idempotency; generated reports are written under `docs/reports/`, never in `data/raw/`:
@@ -79,11 +78,11 @@ Rerun the medallion ingestion and quality report on demand. Repeat this command 
 docker compose --env-file .env -f infra/compose.yaml --profile jobs up --build --force-recreate --abort-on-container-exit bronze silver gold pipeline
 ```
 
-The Nginx gateway routes Forecast and Anomaly API requests and enforces role checks. `/api/v1/auth/me` accepts any configured role; Platform pipeline-status, drift, and models routes require `admin`. Drift remains empty until a validated detector is integrated. A Silver-trained model is a candidate only; promotion requires the explicit reviewed model gate and approval identity.
+The Nginx gateway routes Forecast, Anomaly, Knowledge, Agent, and Platform API requests and enforces JWT role checks. `/api/v1/auth/me` accepts any configured role; Platform pipeline-status, drift, models, and dataset lifecycle routes require `admin`/`rawdata:manage`. Uploading a new `meter_readings_raw_*.csv[.gz]` in the admin console stores it immutably in Bronze and starts a Silver challenger run. Maximum feature PSI above 0.05 promotes the new immutable model version; missing baseline data never promotes. The Anomaly API reloads model and scores on the next request after promotion. See the local [integrated stack runbook](docs/runbooks/local-integrated-stack.md) for thresholds, troubleshooting, and rollback.
 
-The local Platform Swagger UI is available at [http://localhost:8001/docs](http://localhost:8001/docs); the Platform OpenAPI document is at `http://localhost:8001/openapi.json`. The web console remains at `http://localhost:5173`. Additive auth endpoints include `POST /api/v1/auth/register` (public signup always gets the operator base role), plus admin-only `GET/POST /api/v1/platform/users` and `/api/v1/platform/roles`. The initial users in `PLATFORM_USERS_JSON` are seeded once into PostgreSQL; new users and roles persist in PostgreSQL. Admin-created roles inherit a built-in base role and can only remove, not add, its permissions. JWT sessions persist across page refreshes in the current browser tab and expire after one hour.
+Local Swagger UIs are available at Platform [http://localhost:8001/docs](http://localhost:8001/docs), Forecast [http://localhost:8002/docs](http://localhost:8002/docs), Knowledge [http://localhost:8003/docs](http://localhost:8003/docs), Agent [http://localhost:8004/docs](http://localhost:8004/docs), and Anomaly [http://localhost:8005/docs](http://localhost:8005/docs). Additive auth endpoints include `POST /api/v1/auth/register` (public signup always gets the operator base role), plus admin-only `GET/POST /api/v1/platform/users` and `/api/v1/platform/roles`. The initial users in `PLATFORM_USERS_JSON` are seeded once into PostgreSQL; new users and roles persist in PostgreSQL. Admin-created roles inherit a built-in base role and can only remove, not add, its permissions. JWT sessions persist across page refreshes in the current browser tab and expire after one hour.
 
-The Platform contract change for signup, user management, and role management is additive. Flag the Console and API consumers for contract review before merge.
+The Platform contract changes for signup, user management, role management, and dataset lifecycle are additive. Flag Platform/Anomaly, Forecast, Agent, Knowledge, and Console consumers for review before merge.
 
 Register the inactive Prefect deployment on demand:
 

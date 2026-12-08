@@ -11,10 +11,10 @@ type NewRole = { name: string; base_role: string; permissions: string[] };
 type NewUser = { username: string; password: string; role_name: string };
 
 const BASE_PERMISSIONS: Record<string, string[]> = {
-  admin: ["platform:admin", "users:manage", "roles:manage", "forecast:read", "anomaly:read", "anomaly:feedback"],
-  operator: ["forecast:read", "anomaly:read", "anomaly:feedback"],
+  admin: ["platform:admin", "users:manage", "roles:manage", "forecast:read", "anomaly:read", "anomaly:feedback", "operations:use", "operations:approve", "knowledge:ask", "knowledge:read", "knowledge:manage", "rawdata:manage"],
+  operator: ["forecast:read", "anomaly:read", "anomaly:feedback", "operations:use", "operations:approve", "knowledge:ask"],
   planner: ["forecast:read"],
-  engineer: [],
+  engineer: ["knowledge:ask", "knowledge:read"],
 };
 
 export default function UserRoleAdmin() {

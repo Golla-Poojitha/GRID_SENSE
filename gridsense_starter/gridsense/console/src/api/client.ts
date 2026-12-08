@@ -107,3 +107,19 @@ export function apiGet<T>(path: string): Promise<T> {
 export function apiPost<T>(path: string, body: unknown, headers?: HeadersInit): Promise<T> {
   return request<T>(path, "POST", body, headers);
 }
+
+export async function apiUpload<T>(path: string, file: File): Promise<T> {
+  const id = requestId();
+  const headers = new Headers({ Accept: "application/json", "X-Request-ID": id });
+  if (bearerToken) headers.set("Authorization", `Bearer ${bearerToken}`);
+  const form = new FormData();
+  form.append("file", file);
+  const response = await fetch(path, { method: "POST", headers, body: form });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const envelope = isApiErrorEnvelope(payload) ? payload : null;
+    throw { name: "ApiError", status: response.status, code: envelope?.code ?? "http_error",
+      message: envelope?.message ?? response.statusText, requestId: envelope?.request_id ?? id } satisfies ApiError;
+  }
+  return payload as T;
+}

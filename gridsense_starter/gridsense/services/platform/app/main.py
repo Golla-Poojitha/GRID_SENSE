@@ -7,11 +7,15 @@ import json
 import logging
 import time
 import uuid
+import hashlib
+import csv
+import gzip
+import io
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
@@ -137,7 +141,86 @@ def scalar(connection, statement: str, default=0):
 
 def champion_version() -> str | None:
     pointer = MODEL_DIR / "champion.txt"
-    return pointer.read_text(encoding="utf-8").strip() if pointer.is_file() else None
+    return pointer.read_text(encoding="utf-8").strip() if pointer.is_file() else os.getenv("ANOMALY_MODEL_VERSION") or None
+
+
+@app.post("/api/v1/platform/datasets", status_code=202)
+async def upload_dataset(file: UploadFile = File(...), user: dict[str, object] = Depends(require_permission("rawdata:manage"))):
+    """Queue an immutable, hash-addressed meter-reading dataset in Bronze."""
+    from azure.core.exceptions import ResourceExistsError
+    from azure.storage.blob import BlobServiceClient
+
+    name = Path(file.filename or "").name
+    if not name.lower().startswith("meter_readings_raw_") or not name.lower().endswith((".csv", ".csv.gz")):
+        raise HTTPException(422, detail={"code": "unsupported_dataset", "message": "Upload a meter_readings_raw_*.csv or .csv.gz file"})
+    content = await file.read(50 * 1024 * 1024 + 1)
+    if len(content) > 50 * 1024 * 1024:
+        raise HTTPException(413, detail={"code": "dataset_too_large", "message": "Dataset uploads are limited to 50 MiB"})
+    if not content:
+        raise HTTPException(422, detail={"code": "empty_dataset", "message": "The uploaded dataset is empty"})
+    digest = hashlib.sha256(content).hexdigest()
+    source_path = f"meter_readings/{name}"
+    run_id = f"dataset-{digest[:20]}"
+    try:
+        with database_connection() as connection:
+            connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (source_path,))
+            existing_path = connection.execute("SELECT sha256 FROM bronze.files WHERE source_path=%s", (source_path,)).fetchone()
+            if existing_path and existing_path[0] != digest:
+                raise HTTPException(409, detail={"code": "filename_conflict", "message": "This filename already identifies different uploaded content"})
+            existing = connection.execute("SELECT run_id,status FROM platform.dataset_jobs WHERE file_sha256=%s", (digest,)).fetchone()
+            if existing:
+                if existing[1] == "failed":
+                    connection.execute("""UPDATE platform.dataset_jobs SET status='queued',error=NULL,drift=NULL,
+                      drift_features='[]'::jsonb,candidate_version=NULL,champion_before=NULL,champion_after=NULL,
+                      started_at=NULL,finished_at=NULL WHERE run_id=%s""", (existing[0],))
+                    return {"run_id": existing[0], "status": "queued", "duplicate": True, "retry": True}
+                return {"run_id": existing[0], "status": existing[1], "duplicate": True}
+            connection_string = os.getenv("AZURE_STORAGE_CONNECTION_STRING", "")
+            if not connection_string:
+                raise HTTPException(503, detail={"code": "blob_not_configured", "message": "Bronze Blob storage is not configured"})
+            service = BlobServiceClient.from_connection_string(connection_string)
+            container = service.get_container_client(os.getenv("BLOB_CONTAINER", "gridsense-bronze"))
+            try:
+                container.create_container()
+            except ResourceExistsError:
+                pass
+            blob_name = f"{digest[:2]}/{digest}/{source_path}"
+            try:
+                container.get_blob_client(blob_name).upload_blob(content, overwrite=False, metadata={"sha256": digest})
+            except ResourceExistsError:
+                # Content-addressed objects are safe to reuse after a partial database failure.
+                pass
+            raw_bytes = gzip.decompress(content) if name.lower().endswith(".gz") else content
+            rows = list(csv.reader(io.StringIO(raw_bytes.decode("utf-8-sig"), newline="")))
+            if not rows or not rows[0]:
+                raise HTTPException(422, detail={"code": "invalid_csv", "message": "CSV must contain a header row"})
+            connection.execute("INSERT INTO bronze.files(sha256,source_path,blob_name,size_bytes,raw_rows) VALUES(%s,%s,%s,%s,%s)",
+                               (digest, source_path, blob_name, len(content), max(0, len(rows)-1)))
+            values = [(digest, index, json.dumps({"header": rows[0], "values": row}, separators=(",", ":")))
+                      for index, row in enumerate(rows[1:], start=2)]
+            if values:
+                connection.cursor().executemany("INSERT INTO bronze.raw_rows(file_sha256,row_number,payload) VALUES(%s,%s,%s::jsonb)", values)
+            connection.execute("INSERT INTO platform.dataset_jobs(run_id,file_sha256,filename,status,rows_in) VALUES(%s,%s,%s,'queued',%s)",
+                               (run_id, digest, name, len(values)))
+        return {"run_id": run_id, "status": "queued", "duplicate": False, "rows_in": len(values)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Dataset upload failed")
+        raise HTTPException(503, detail={"code": "dataset_upload_failed", "message": "Dataset could not be stored or queued"}) from exc
+
+
+@app.get("/api/v1/platform/datasets/{run_id}")
+def dataset_status(run_id: str, _user: dict[str, object] = Depends(require_permission("rawdata:manage"))):
+    with database_connection() as connection:
+        row = connection.execute("""SELECT run_id,filename,status,rows_in,drift,drift_features,candidate_version,
+            champion_before,champion_after,error,created_at,started_at,finished_at
+            FROM platform.dataset_jobs WHERE run_id=%s""", (run_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, detail={"code": "dataset_not_found", "message": "Dataset run was not found"})
+    return {"run_id": row[0], "filename": row[1], "status": row[2], "rows_in": row[3], "drift": row[4],
+            "drift_features": row[5], "candidate_version": row[6], "champion_before": row[7],
+            "champion_after": row[8], "error": row[9], "created_at": row[10], "started_at": row[11], "finished_at": row[12]}
 
 
 @app.post("/api/v1/auth/login", response_model=TokenResponse)
@@ -220,21 +303,26 @@ def pipeline_status(_admin: dict[str, str] = Depends(require_admin)):
 
 @app.get("/api/v1/platform/drift", response_model=DriftResponse)
 def drift(_admin: dict[str, str] = Depends(require_admin)):
-    # No validated drift detector is wired yet; an empty list avoids fabricating PSI values.
-    return DriftResponse(items=[])
+    with database_connection() as connection:
+        latest = connection.execute("SELECT drift_features FROM platform.dataset_jobs WHERE status='succeeded' ORDER BY finished_at DESC LIMIT 1").fetchone()
+    items = []
+    for item in (latest[0] if latest else []):
+        items.append({"model": "anomaly", "feature": item["feature"], "psi": item["psi"],
+                      "status": "drifted" if item["psi"] > 0.05 else "within_threshold"})
+    return DriftResponse(items=items)
 
 
 @app.get("/api/v1/platform/models", response_model=ModelListResponse)
 def models(_admin: dict[str, str] = Depends(require_admin)):
     with database_connection() as connection:
         latest = connection.execute(
-            "SELECT model_version FROM silver.model_candidates ORDER BY created_at DESC LIMIT 1"
+            "SELECT c.model_version,j.drift FROM silver.model_candidates c LEFT JOIN platform.dataset_jobs j ON j.candidate_version=c.model_version ORDER BY c.created_at DESC LIMIT 1"
         ).fetchone()
     challenger = latest[0] if latest else None
     champion = champion_version()
     items = []
     if challenger or champion:
-        items.append(ModelItem(name="anomaly", champion=champion, challenger=challenger, metric=None))
+        items.append(ModelItem(name="anomaly", champion=champion, challenger=challenger, metric=latest[1] if latest else None))
     return ModelListResponse(models=items)
 
 

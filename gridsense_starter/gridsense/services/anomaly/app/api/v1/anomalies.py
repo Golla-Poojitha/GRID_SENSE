@@ -16,6 +16,22 @@ def norm_meter(value: str):
     return value
 
 def _ready(request):
+    # The local candidate worker updates champion.txt atomically. Reload the
+    # model and score snapshot together when that pointer changes.
+    try:
+        from app.repositories.model_store import load_champion
+        pointer = config.MODEL_DIR / "champion.txt"
+        champion = pointer.read_text(encoding="utf-8").strip() if pointer.is_file() else None
+        current = getattr(request.app.state, "model_info", None) or {}
+        if champion and current.get("model_version") != champion:
+            model, info = load_champion()
+            from app.repositories.scores_repo import ScoresRepository
+            scores, features = ScoresRepository().latest()
+            request.app.state.model, request.app.state.model_info = model, info
+            request.app.state.scores, request.app.state.features = scores, features
+    except Exception:
+        # Keep the last known good model if candidate artifacts are incomplete.
+        pass
     if getattr(request.app.state, "scores", None) is None or getattr(request.app.state, "model", None) is None:
         raise HTTPException(503, "service not ready")
 

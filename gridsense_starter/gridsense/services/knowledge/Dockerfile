@@ -8,8 +8,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements-local.txt ./requirements-local.txt
+# The Compose stack uses the deterministic hash embedder and stub LLM. Keep the
+# heavyweight sentence-transformers/PyTorch backend opt-in for local builds.
+RUN pip install --no-cache-dir -r requirements-local.txt
 
 COPY app ./app
 COPY scripts ./scripts

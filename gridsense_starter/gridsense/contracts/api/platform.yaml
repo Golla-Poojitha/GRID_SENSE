@@ -186,6 +186,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/platform/datasets:
+    post:
+      summary: Upload an immutable raw meter-reading file and queue challenger training
+      description: 'Roles: rawdata:manage. Identical content is idempotent. Champion promotion requires measured maximum feature PSI greater than 0.05.'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '202':
+          description: Dataset stored in Bronze and queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetJob'
+  /api/v1/platform/datasets/{run_id}:
+    get:
+      summary: Get dataset validation, drift, and promotion status
+      description: 'Roles: rawdata:manage'
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Dataset job status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetJob'
   /api/v1/platform/roles:
     get:
       summary: List built-in and administrator-created roles
@@ -483,7 +522,53 @@ components:
               name: *id001
               champion: *id001
               challenger: *id001
-              metric: *id003
+              metric:
+                type: number
+                nullable: true
+    DatasetJob:
+      type: object
+      properties:
+        run_id: *id001
+        filename: *id001
+        status: *id001
+        rows_in: *id002
+        drift:
+          type: number
+          nullable: true
+        drift_features:
+          type: array
+          items:
+            type: object
+            properties:
+              feature: *id001
+              psi: *id003
+        candidate_version:
+          type: string
+          nullable: true
+        champion_before:
+          type: string
+          nullable: true
+        champion_after:
+          type: string
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        duplicate:
+          type: boolean
+        retry:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
     Error:
       type: object
       required:

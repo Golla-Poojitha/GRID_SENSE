@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 from urllib.parse import quote
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -63,6 +64,10 @@ def test_gateway_errors_and_request_ids() -> None:
     assert status == 403
     assert isinstance(body, dict) and body["code"] == "forbidden"
 
+    status, _, body = request("/api/v1/auth/login", method="POST",
+                              body={"username": "__invalid_login_probe__", "password": "invalid"})
+    assert status == 401 and isinstance(body, dict) and body["code"] == "invalid_credentials"
+
 
 def test_admin_platform_endpoints_and_metrics() -> None:
     status, _, body = request("/api/v1/auth/me", token_for("engineer"))
@@ -113,6 +118,15 @@ def test_forecast_and_anomaly_routes() -> None:
         status, _, readiness = request("/anomaly-ready")
         assert status == 503 and isinstance(readiness, dict)
         assert "Missing dependency: champion model" in readiness["message"]
+
+
+def test_agent_briefing_connects_to_forecast_and_anomaly() -> None:
+    status, _, body = request("/api/v1/briefing", token_for("operator"), method="POST", body={})
+    assert status == 200 and isinstance(body, dict)
+    assert "forecast unavailable" not in " ".join(body["degraded"])
+    assert "anomaly unavailable" not in " ".join(body["degraded"])
+    assert any(source.startswith("forecast/summary") for source in body["sources"])
+    assert any(source.startswith("anomalies") for source in body["sources"])
 
 
 def test_signup_admin_user_and_custom_role_flows() -> None:
@@ -171,3 +185,63 @@ def test_platform_swagger_is_available_on_loopback_port() -> None:
     with urlopen("http://127.0.0.1:8001/docs", timeout=10) as response:
         assert response.status == 200
         assert "swagger-ui" in response.read().decode("utf-8").lower()
+
+
+def test_separate_service_swagger_and_gateway_auth() -> None:
+    for port in (8002, 8003, 8004, 8005):
+        with urlopen(f"http://127.0.0.1:{port}/docs", timeout=10) as response:
+            assert response.status == 200
+            assert "swagger-ui" in response.read().decode("utf-8").lower()
+
+    for path in ("/api/v1/ask", "/api/v1/triage"):
+        status, _, body = request(path, method="POST", body={})
+        assert status == 401 and isinstance(body, dict)
+        assert body["code"] == "unauthorized"
+
+
+def test_dataset_admin_permission_is_enforced() -> None:
+    status, _, denied = request("/api/v1/platform/datasets/not-a-run", token_for("operator"))
+    assert status == 403 and isinstance(denied, dict) and denied["code"] == "forbidden"
+
+    status, _, missing = request("/api/v1/platform/datasets/not-a-real-run", token_for("admin"))
+    assert status == 404 and isinstance(missing, dict) and missing["code"] == "dataset_not_found"
+
+    boundary = "gridsense-test-boundary"
+    multipart = (
+        f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"notes.txt\"\r\n"
+        "Content-Type: text/plain\r\n\r\nnot a dataset\r\n"
+        f"--{boundary}--\r\n"
+    ).encode()
+    req = Request(f"{BASE_URL}/api/v1/platform/datasets", data=multipart, method="POST", headers={
+        "Authorization": f"Bearer {token_for('admin')}",
+        "Content-Type": f"multipart/form-data; boundary={boundary}",
+        "Accept": "application/json",
+    })
+    try:
+        urlopen(req, timeout=10)
+        pytest.fail("Unsupported file type unexpectedly accepted")
+    except HTTPError as exc:
+        assert exc.code == 422
+        body = json.loads(exc.read())
+        assert body["code"] == "unsupported_dataset"
+
+
+def test_candidate_worker_psi_gate_uses_strict_point_zero_five_threshold() -> None:
+    script = """import sys,tempfile
+sys.path.insert(0, '/opt/medallion')
+from pathlib import Path
+import numpy as np,pandas as pd
+from worker import calculate_drift,should_promote
+with tempfile.TemporaryDirectory() as d:
+ p=Path(d); ref=pd.DataFrame({'load':[float(x) for x in range(100)]}); same=ref.copy(); shifted=pd.DataFrame({'load':[float(x+1000) for x in range(100)]})
+ ref.to_parquet(p/'ref.parquet'); same.to_parquet(p/'same.parquet'); shifted.to_parquet(p/'shifted.parquet')
+ same_drift,_=calculate_drift(p/'ref.parquet',p/'same.parquet'); shift_drift,_=calculate_drift(p/'ref.parquet',p/'shifted.parquet')
+ assert same_drift == 0.0 and not should_promote(same_drift)
+ assert shift_drift is not None and shift_drift > 0.05 and should_promote(shift_drift)
+ assert not should_promote(None) and not should_promote(0.05)
+"""
+    subprocess.run(
+        ["docker", "compose", "--env-file", ".env", "-f", "infra/compose.yaml", "exec", "-T",
+         "candidate-worker", "python", "-c", script],
+        cwd=GRID_SENSE_ROOT, check=True, capture_output=True, text=True, timeout=60,
+    )

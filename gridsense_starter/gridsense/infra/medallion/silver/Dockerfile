@@ -11,5 +11,6 @@ RUN pip install --no-cache-dir -r /tmp/anomaly-requirements.txt -r /tmp/medallio
     && chown -R appuser:appuser /app /models
 COPY --chown=appuser:appuser gridsense/services/anomaly/app ./app
 COPY --chown=appuser:appuser gridsense/infra/medallion/silver/run.py /opt/medallion/run.py
+COPY --chown=appuser:appuser gridsense/infra/medallion/silver/worker.py /opt/medallion/worker.py
 USER appuser
 CMD ["python", "/opt/medallion/run.py"]
