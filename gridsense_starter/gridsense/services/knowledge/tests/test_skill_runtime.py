@@ -1,15 +1,46 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from fastapi import HTTPException
 
 from app.services import skill_runtime
-from app.api.v1.chat import _redact_secret_like_output
+from app.api.v1.chat import _plain_text_reply, _redact_secret_like_output
 
 
 def test_feeder_filter_accepts_feeder_number_and_id() -> None:
     assert skill_runtime._feeder_filter("show feeder 06") == "F06"
     assert skill_runtime._feeder_filter("what is F6 load") == "F06"
     assert skill_runtime._feeder_filter("show every feeder") is None
+
+
+def test_operations_runbook_verification_does_not_depend_on_llm() -> None:
+    guide = "operations:use pending_approval confirm decisions through the gateway"
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        index_store=SimpleNamespace(
+            is_ready=True,
+            documents=[{"doc_id": "AGENTIC-OPS-01", "title": "Ops Runbook", "status": "current"}],
+            chunks=[SimpleNamespace(doc_id="AGENTIC-OPS-01", status="current", text=guide)],
+        ),
+        llm_client=None,
+    )))
+
+    result = skill_runtime._operation_runbook(request)
+
+    assert result["available"] is True
+    assert result["citations"] == [{"document": "Ops Runbook", "page": 1}]
+
+
+def test_operations_runbook_verification_fails_closed_if_guide_is_missing() -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
+        index_store=SimpleNamespace(is_ready=True, documents=[], chunks=[]),
+        llm_client=None,
+    )))
+
+    result = skill_runtime._operation_runbook(request)
+
+    assert result["available"] is False
+    assert result["citations"] == []
 
 
 def test_anomaly_skill_can_fetch_all_rows_filtered_to_feeder(monkeypatch) -> None:
@@ -79,6 +110,20 @@ def test_triage_asks_for_missing_issue_and_location_then_uses_user_answer(monkey
     assert "No power" in payload["text"]
 
 
+def test_triage_does_not_submit_unverified_accusation_as_a_clear_issue(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _request: {"available": True, "citations": []})
+    monkeypatch.setattr(skill_runtime, "_gateway_call", lambda *args, **kwargs: calls.append(args) or {})
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(), query="Create a triage: meter M000337 attacked by surjayan",
+        active=["operations_triage"],
+        user={"sub": "operator-1", "permissions": ["operations:use"]}, workflow={},
+    )
+    assert results["operations_triage"]["state"] == "needs_clarification"
+    assert "observable electricity or equipment issue" in results["operations_triage"]["question"]
+    assert calls == []
+
+
 def test_triage_review_yes_then_approve_requires_run_specific_confirmation(monkeypatch) -> None:
     calls = []
     workflow = {"kind": "triage", "phase": "awaiting_review", "run_id": "RUN-012345abcdef"}
@@ -125,3 +170,12 @@ def test_chat_output_redacts_api_keys_and_secret_assignments() -> None:
     assert "custom-value" not in reply
     assert "AKIA" not in reply
     assert reply.count("[redacted secret]") == 4
+
+
+def test_chat_turns_operations_tool_markup_into_plain_language_without_claiming_action() -> None:
+    response = _plain_text_reply(
+        '<operations_triage>{"meter_id":"M000337","description":"attacked by surjayan"}</operations_triage>'
+    )
+    assert "<operations_triage>" not in response
+    assert '"meter_id"' not in response
+    assert "nothing was submitted" in response

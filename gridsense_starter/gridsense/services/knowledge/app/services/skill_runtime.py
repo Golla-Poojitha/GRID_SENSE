@@ -32,6 +32,12 @@ _METER_ID = re.compile(r"\bM\d{6}\b", re.I)
 _AREA_FIELD = re.compile(r"\b(?:area|location)\s*(?:is|:)\s*([^\n,;]+)", re.I)
 _AREA_PHRASE = re.compile(r"\b(?:at|in)\s+([A-Za-z][A-Za-z .'-]{1,55})", re.I)
 _RUN_ID = re.compile(r"\bRUN-[0-9a-f]{12}\b", re.I)
+_OPERATIONAL_ISSUE_SIGNAL = re.compile(
+    r"\b(?:power|electric(?:ity|al)?|outage|supply|voltage|meter|feeder|transformer|pole|wire|line|"
+    r"sparks?|sparking|fire|smoke|shock|damag\w*|broken|fault|billing|bill|connection|service|"
+    r"flicker\w*|blackout|tamper\w*|leak\w*)\b",
+    re.I,
+)
 
 
 def _gateway_call(request: Request, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
@@ -65,29 +71,32 @@ def _feeder_filter(query: str) -> str | None:
 
 
 def _operation_runbook(request: Request) -> dict[str, Any]:
-    """Retrieve cited workflow guidance from the maintained, versioned runbook document."""
+    """Verify the maintained, indexed workflow guide without requiring an LLM call."""
     index = getattr(request.app.state, "index_store", None)
-    llm = getattr(request.app.state, "llm_client", None)
-    if index is None or not index.is_ready or llm is None:
+    if index is None or not index.is_ready:
         return {"available": False, "answer": "The indexed operations runbook is not ready.", "citations": []}
-    try:
-        answer = answer_question(
-            store=index,
-            llm=llm,
-            question=("How should an authorized Admin or Operator prepare a grounded triage, collect missing details, "
-                      "review the run, confirm approval or rejection, and delete a triage?"),
-            filters={"doc_id": "AGENTIC-OPS-01"},
-            reranker=getattr(request.app.state, "reranker", None),
-        )
-    except Exception:
-        # Operations writes fail closed if their maintained guidance cannot be retrieved.
-        return {"available": False, "answer": "The indexed operations runbook could not be verified.", "citations": []}
-    citations = [
-        {"document": c.get("document", "Agentic Operations Skills Runbook"), "page": c.get("page", 1)}
-        for c in answer.get("citations", [])
+    records = [
+        doc for doc in getattr(index, "documents", [])
+        if str(doc.get("doc_id", "")).upper() == "AGENTIC-OPS-01"
+        and str(doc.get("status", "")).lower() == "current"
     ]
-    return {"available": bool(citations) and not answer.get("refused"),
-            "answer": answer.get("answer", ""), "citations": citations}
+    chunks = [
+        chunk for chunk in getattr(index, "chunks", [])
+        if str(getattr(chunk, "doc_id", "")).upper() == "AGENTIC-OPS-01"
+        and str(getattr(chunk, "status", "")).lower() == "current"
+    ]
+    # This check verifies the exact checked-in runbook seeded at service startup. Its
+    # permission and confirmation steps are deterministic guidance, not generated text.
+    guide_text = " ".join(str(getattr(chunk, "text", "")) for chunk in chunks).lower()
+    required_guidance = ("operations:use", "pending_approval", "confirm", "gateway")
+    if not records or not chunks or not all(term in guide_text for term in required_guidance):
+        return {"available": False, "answer": "The indexed operations runbook could not be verified.", "citations": []}
+    record = records[-1]
+    return {
+        "available": True,
+        "answer": "Verified the current indexed operations skills runbook.",
+        "citations": [{"document": record.get("title", "GridSense Agentic Operations Skills Runbook"), "page": 1}],
+    }
 
 
 def _clear_workflow(workflow: dict[str, Any]) -> None:
@@ -121,14 +130,15 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
     area = re.sub(r"\s+(?:meter\s+id|consumer\s+ref)\s*[:=]?.*$", "", area, flags=re.I).strip()
 
     issue_text = re.sub(r"\b(?:M\d{6}|C\d{5})\b", " ", complaint_text, flags=re.I)
+    issue_text = re.sub(r"\b(?:meter(?:\s+id)?|consumer\s+ref)\b\s*[:=]?", " ", issue_text, flags=re.I)
     issue_text = re.sub(r"\b(?:area|location)\s*(?:is|:)\s*[^\n,;]+", " ", issue_text, flags=re.I)
     issue_text = re.sub(r"\b(?:at|in)\s+[A-Za-z][A-Za-z .'-]{1,55}", " ", issue_text, flags=re.I)
     issue_text = re.sub(r"\b(?:prepare|start|create|open|submit|begin|operations?|triage|please|for|about)\b", " ", issue_text, flags=re.I)
     issue_words = re.findall(r"[A-Za-z]{2,}", issue_text)
-    has_issue = len(issue_words) >= 2
+    has_issue = len(issue_words) >= 2 and bool(_OPERATIONAL_ISSUE_SIGNAL.search(issue_text))
     missing: list[str] = []
     if not has_issue:
-        missing.append("what happened (a clear complaint or safety issue)")
+        missing.append("what happened (a clear, observable electricity or equipment issue, without guessing its cause)")
     if not meter and not area:
         missing.append("a known meter ID (for example M000105) or exact known area")
     if missing:

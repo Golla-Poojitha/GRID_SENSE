@@ -7,6 +7,7 @@ from app.services.parser import parse_plain_text
 
 CURATED_DOCUMENTS = {
     "AGENTIC-OPS-01.md": ("AGENTIC-OPS-01", "GridSense Agentic Operations Skills Runbook", "GUIDE"),
+    "AGENTIC-OPS-QA-01.md": ("AGENTIC-OPS-QA-01", "GridSense Operations Agentic Q&A", "GUIDE"),
     "AGENTIC-SAFE-01.md": ("AGENTIC-SAFE-01", "GridSense Agentic AI Safety and Security Guardrails", "GUARDRAIL"),
 }
 
@@ -23,7 +24,7 @@ def seed_curated_documents(store: HybridIndexStore) -> int:
             doc_id=doc_id,
             title=title,
             version="1.0",
-            effective="2026-12-08",
+            effective="2026-12-09",
             status="current",
             doc_type=doc_type,
         )

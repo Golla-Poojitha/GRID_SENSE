@@ -1,6 +1,6 @@
 # services/knowledge — GridSense Knowledge (GenAI & Hybrid RAG)
 
-Grounded retrieval-augmented generation service over GridSense operating procedures, standards, and maintenance guides (`data/raw/documents/*.pdf`) plus maintained Agentic Operations and Safety Markdown guides (`services/knowledge/docs/*.md`).
+Grounded retrieval-augmented generation service over GridSense operating procedures, standards, and maintenance guides (`data/raw/documents/*.pdf`) plus maintained Agentic Operations, Q&A, and Safety Markdown guides (`services/knowledge/docs/*.md`).
 
 ## Architecture
 - **Ingestion (`app/services/parser.py`, `app/services/chunker.py`):** PyMuPDF page-level extraction with repeated header/footer removal, hyphenation repair, Markdown table preservation (`GUIDE-01`), lifecycle metadata (`current` vs. `superseded`), and structure-aware section/clause chunking.
@@ -16,15 +16,16 @@ Grounded retrieval-augmented generation service over GridSense operating procedu
 - **Dataset ingestion:** admins with `rawdata:manage` upload `meter_readings_raw_*.csv[.gz]` through the existing Platform multipart API. Platform performs content-hash deduplication, stores Bronze data, and queues challenger training; this is separate from indexing a CSV as a Knowledge document.
 - **Reports:** the model report joins live Forecast summary/model metadata and Anomaly findings/model metadata. Results retain each source model version and include a caution that anomaly ranks are inspection signals, not proof of theft.
 - **Operations:** triage creates a reviewable Agent run. Ticket creation or rejection remains a separate explicit decision request, checked against the signed-in actor and recorded by the Agent service.
-- **Maintained Agentic guides:** `docs/AGENTIC-OPS-01.md` documents skill commands, required triage details, review, approval, rejection, and deletion. `docs/AGENTIC-SAFE-01.md` defines the strict RBAC, grounding, approval, prompt-injection, and secret-handling guardrails. Startup seeds these current docs into the persistent hybrid index, and Agentic operations skills retrieve cited runbook guidance before actions.
+- **Maintained Agentic guides:** `docs/AGENTIC-OPS-01.md` documents skill commands, required triage details, review, approval, rejection, and deletion. `docs/AGENTIC-OPS-QA-01.md` supplies reviewed Q&A on triage quality, decisions, tickets, natural-language replies, and index updates. `docs/AGENTIC-SAFE-01.md` defines strict RBAC, grounding, approval, prompt-injection, and secret-handling guardrails. Startup seeds all three current docs into the persistent hybrid index.
 - **Triage deletion:** Admins and Operators can soft-delete a run from the Operations UI. The run leaves active views, while audit history and any existing ticket remain.
 - **Chat:** `/app/repositories/chat_store.py` stores each account's transcript in SQLite under the persistent `knowledge-index` volume. History is isolated by JWT subject, survives sign-out/restart, and can be deleted by that account.
+- **Q&A updates:** reviewed Q&A is indexed for retrieval. Admins can ingest more reviewed material through Knowledge & Agentic → Document corpus → Ingest / Amend Document or `POST /api/v1/documents`. This updates the hybrid index, not model weights; unreviewed chat is never automatically learned.
 
 ## Quickstart (Windows PowerShell, from `services/knowledge`)
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python scripts/ingest.py                                      # index 9 PDFs + 2 curated Agentic guides -> services/knowledge/index/
+python scripts/ingest.py                                      # index 9 PDFs + 3 curated Agentic guides -> services/knowledge/index/
 python -m pytest -q                                           # unit, API, guardrail & contract tests
 python eval/run_eval.py --backend sentence_transformers --use-reranker --llm stub
 python -m uvicorn app.main:app --reload --port 8003           # Swagger UI at http://127.0.0.1:8003/docs
