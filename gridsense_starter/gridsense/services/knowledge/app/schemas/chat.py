@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 class ChatQuestionIn(BaseModel):
     message: str = Field(min_length=2, max_length=2000)
+    active_skills: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ChatEventIn(BaseModel):

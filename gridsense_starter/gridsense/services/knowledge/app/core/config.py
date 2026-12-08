@@ -57,5 +57,6 @@ LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "600"))
 
 # Internal GridSense APIs used by the authenticated model-report skill.
 FORECAST_API_URL = os.getenv("FORECAST_API_URL", "http://127.0.0.1:8002")
-ANOMALY_API_URL = os.getenv("ANOMALY_API_URL", "http://127.0.0.1:8001")
+ANOMALY_API_URL = os.getenv("ANOMALY_API_URL", "http://127.0.0.1:8005")
+GATEWAY_API_URL = os.getenv("GATEWAY_API_URL", "http://127.0.0.1:8080")
 CHAT_DB_PATH = Path(os.getenv("CHAT_DB_PATH", str(INDEX_DIR / "chat_history.sqlite3")))

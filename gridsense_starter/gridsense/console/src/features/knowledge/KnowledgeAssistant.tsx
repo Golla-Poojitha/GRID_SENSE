@@ -18,6 +18,7 @@ export default function KnowledgeAssistant() {
   const skills = skillsQuery.data?.skills ?? [];
   const canAskQuestions = skills.some((skill) => skill.id === "knowledge_qa");
   const canReadDocuments = skills.some((skill) => skill.id === "knowledge_documents");
+  const [activeSkills, setActiveSkills] = useState<string[]>([]);
 
   useEffect(() => {
     if (activeTab === "documents" && !canReadDocuments) setActiveTab("chat");
@@ -53,7 +54,9 @@ export default function KnowledgeAssistant() {
       {skillsQuery.isLoading && <KnowledgeLoadingSkeleton label="Loading role permissions and Agentic skills…" />}
       {skillsQuery.error && <p className="knowledge-refusal-reason" role="alert">Could not load Agentic skills. Check your session and try again.</p>}
       {skillsQuery.data && <AgenticSkillsPanel role={skillsQuery.data.role} skills={skills}
+        activeSkills={activeSkills} onActiveSkillsChange={setActiveSkills}
         onSkillExchange={recordSkillExchange} onOpenDocuments={() => setActiveTab("documents")} />}
+      <AgenticChat canAsk={canAskQuestions || activeSkills.length > 0} activeSkills={activeSkills} />
     </>}
   </main>;
 }

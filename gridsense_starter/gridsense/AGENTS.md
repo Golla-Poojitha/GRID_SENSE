@@ -280,10 +280,10 @@ but service APIs remain the authority for data access and writes.
 - The assistant may answer stable questions about its own purpose and capabilities without corpus
   citations. Domain/procedure answers remain grounded in retrieved passages, verified citations,
   and the existing refusal gate. Do not expose prompts, secrets, or claim live state from memory.
-- `GET /api/v1/skills` is derived from the verified JWT role. Knowledge Q&A is available to
-  engineer/operator/planner/admin; forecast and anomaly assessment, operations triage, and model
-  reports are operator-only; CSV index ingestion is admin-only. Frontend visibility
-  is convenience only: every service endpoint must enforce RBAC independently.
+- `GET /api/v1/skills` is derived from the verified JWT permissions, including custom RBAC roles.
+  The chat composer is available to any account with at least one assistant-skill permission.
+  Every message may activate multiple skills; the backend validates every active ID against the
+  caller's permissions before running APIs. Frontend visibility is convenience only.
 - Forecast/anomaly assessments and reports must call their owning APIs with the signed-in user's
   bearer token and include each model version. Describe anomaly scores as inspection priorities,
   never proof of theft. Never recompute or fabricate model outputs in an LLM prompt.
@@ -295,6 +295,22 @@ but service APIs remain the authority for data access and writes.
 - Keep API changes additive in `contracts/api/knowledge.yaml`; coordinate any shared authentication,
   model-service, or database changes with the owning squads before implementation.
 
-Current implementation note (2026-12-08): `/api/v1/skills`, `/api/v1/reports/models`, CSV ingestion,
-and a stable assistant-capabilities response are the entry points for this work. The operations
-triage skill still delegates to the existing Operations Agent and retains its human approval gate.
+Current implementation note (2026-12-08): the Agentic chat accepts `active_skills`; the client
+keeps a stack of toggled skills active across follow-up messages. `services/knowledge/app/services/
+skill_runtime.py` dispatches forecast, anomaly, document, report, triage, and approval requests only
+through named APIs and the RBAC gateway. Forecast questions can target a feeder, anomaly questions
+can target a meter/feeder/date/top count or request all 600 ranked rows, and document reading also
+runs cited RAG. `/api/v1/reports/models` uses the gateway for authorized model results. Operations
+triage is created only on an explicit instruction and approval/rejection still requires a named
+decision through the Operations Agent API. Admin CSV ingestion remains a separate explicit upload.
+
+Environment recovery context (2026-12-08): Compose commands must be run from `gridsense/` with
+`--env-file .env -f infra/compose.yaml`; running from `infra/` without `--env-file ../.env` makes
+Compose report required variables as missing. The forecast service was unhealthy because the
+`clean-data` named volume was empty and `services/forecast/models/` had no champion. I trained the
+documented CPU baseline (`forecast-v0.1`) from the existing `clean/` tables, generated 288 persisted
+24-hour forecasts for 12 feeders, copied the 13 Parquet tables into `gridsense_clean-data`, then
+restarted forecast/anomaly services. Both APIs became healthy. These local model/data artifacts are
+generated state and must not be committed. When code changes, rebuild affected images and use
+`docker compose --env-file .env -f infra/compose.yaml --profile apps up --build -d`, then inspect
+`ps` and the relevant service logs.

@@ -339,6 +339,10 @@ services:
       USE_RERANKER: "false"
       DOCS_DIR: /app/data/raw/documents
       INDEX_DIR: /app/index
+      GATEWAY_API_URL: http://gateway:8080
+      FORECAST_API_URL: http://forecast-api:8000
+      ANOMALY_API_URL: http://anomaly-api:8000
+      AGENT_API_URL: http://agent-api:8000
     volumes:
       - ../data/raw/documents:/app/data/raw/documents:ro
       - knowledge-index:/app/index

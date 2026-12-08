@@ -165,8 +165,11 @@ def authorize_path(path: str, user: dict[str, Any], method: str = "GET") -> str 
         required = "operations:approve" if route.endswith("/approve") else "operations:use"
         service_role = "operator"
     elif route == "/api/v1/chat":
-        required = "knowledge:ask"
-        service_role = user["role"]
+        permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
+        chat_permissions = {"knowledge:ask", "knowledge:read", "forecast:read", "anomaly:read", "operations:use", "rawdata:manage"}
+        if not permissions.intersection(chat_permissions):
+            raise _http_error(403, "forbidden", "Your role has no Agentic chat access")
+        return user["role"]
     elif route == "/api/v1/chat/events" or route.startswith("/api/v1/chat/history"):
         permissions = set(user.get("permissions", BASE_ROLE_PERMISSIONS.get(user.get("role"), set())))
         chat_permissions = {"knowledge:ask", "knowledge:read", "forecast:read", "anomaly:read", "operations:use", "rawdata:manage"}
