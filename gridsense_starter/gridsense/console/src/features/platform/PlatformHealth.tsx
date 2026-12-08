@@ -196,7 +196,7 @@ export default function PlatformHealth() {
                     <th>Model</th>
                     <th>Champion</th>
                     <th>Challenger</th>
-                    <th>Metric</th>
+                    <th>Metric (PSI / WAPE)</th>
                   </tr>
                 </thead>
                 <tbody>

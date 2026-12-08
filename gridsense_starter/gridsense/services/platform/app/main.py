@@ -11,6 +11,8 @@ import hashlib
 import csv
 import gzip
 import io
+import math
+from datetime import datetime
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -50,6 +52,7 @@ from app.security import (
 
 API_VERSION = "0.1.0-stub"
 MODEL_DIR = Path(os.getenv("MODEL_DIR", "/models"))
+FORECAST_MODEL_DIR = Path(os.getenv("FORECAST_MODEL_DIR", "/forecast-models"))
 
 
 @asynccontextmanager
@@ -142,6 +145,44 @@ def scalar(connection, statement: str, default=0):
 def champion_version() -> str | None:
     pointer = MODEL_DIR / "champion.txt"
     return pointer.read_text(encoding="utf-8").strip() if pointer.is_file() else os.getenv("ANOMALY_MODEL_VERSION") or None
+
+
+def forecast_model_versions() -> tuple[str | None, str | None, float | None]:
+    """Read the Forecast champion and newest valid non-test bundle as challenger."""
+    pointer = FORECAST_MODEL_DIR / "champion.txt"
+    champion = pointer.read_text(encoding="utf-8").strip() if pointer.is_file() else None
+    candidates = []
+    if not FORECAST_MODEL_DIR.is_dir():
+        return champion, None, None
+
+    for folder in FORECAST_MODEL_DIR.iterdir():
+        if (not folder.is_dir() or folder.name == champion or folder.name.lower().startswith("test")):
+            continue
+        info_path = folder / "model_info.json"
+        has_model_artifact = any((folder / artifact).is_file() for artifact in ("weights.pt", "model.joblib"))
+        if not info_path.is_file() or not has_model_artifact:
+            continue
+        try:
+            info = json.loads(info_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if info.get("model_version") != folder.name:
+            continue
+        saved_at = info.get("saved_at")
+        try:
+            saved_order = datetime.fromisoformat(str(saved_at).replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError, OverflowError):
+            saved_order = info_path.stat().st_mtime
+        metrics = info.get("metrics") or {}
+        metric = metrics.get("wape_mean") if isinstance(metrics, dict) else None
+        if not isinstance(metric, (int, float)) or isinstance(metric, bool) or not math.isfinite(metric):
+            metric = None
+        candidates.append((saved_order, folder.name, metric))
+
+    if not candidates:
+        return champion, None, None
+    _, challenger, metric = max(candidates, key=lambda item: item[0])
+    return champion, challenger, metric
 
 
 @app.post("/api/v1/platform/datasets", status_code=202)
@@ -323,6 +364,12 @@ def models(_admin: dict[str, str] = Depends(require_admin)):
     items = []
     if challenger or champion:
         items.append(ModelItem(name="anomaly", champion=champion, challenger=challenger, metric=latest[1] if latest else None))
+    forecast_champion, forecast_challenger, forecast_metric = forecast_model_versions()
+    if forecast_champion or forecast_challenger:
+        items.append(
+            ModelItem(name="forecast", champion=forecast_champion,
+                      challenger=forecast_challenger, metric=forecast_metric)
+        )
     return ModelListResponse(models=items)
 
 

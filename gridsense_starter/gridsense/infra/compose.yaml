@@ -397,9 +397,11 @@ services:
       BLOB_CONTAINER: gridsense-bronze
       ANOMALY_MODEL_VERSION: ${ANOMALY_MODEL_VERSION:-candidate-${IMAGE_TAG:-local}}
       MODEL_DIR: /models
+      FORECAST_MODEL_DIR: /forecast-models
       MLFLOW_TRACKING_URI: http://mlflow:5000
     volumes:
       - ../services/anomaly/models:/models:ro
+      - ../services/forecast/models:/forecast-models:ro
     ports:
       - "127.0.0.1:8001:8000"
     depends_on:
