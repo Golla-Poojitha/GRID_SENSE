@@ -5,10 +5,34 @@ info:
   description: STARTER CONTRACT. The owning squad may add endpoints and fields (additive changes only)
     and must keep what is here.
 paths:
+  /api/v1/skills:
+    get:
+      summary: Skills available to the authenticated role
+      description: 'Roles: engineer, operator, planner, admin'
+      responses:
+        '200':
+          description: Role-filtered skill catalog
+        '401':
+          description: No or invalid token
+        '403':
+          description: Role not allowed
+  /api/v1/reports/models:
+    get:
+      summary: Report using live forecast and anomaly model outputs
+      description: 'Role: operator; forwards caller credentials to model services'
+      responses:
+        '200':
+          description: Forecast/anomaly report with model metadata
+        '401':
+          description: No or invalid token
+        '403':
+          description: Role not allowed
+        '503':
+          description: One of the model services is unavailable
   /api/v1/ask:
     post:
       summary: Cited answer or refusal
-      description: 'Roles: engineer, operator'
+      description: 'Roles: engineer, operator, planner, admin'
       responses:
         '200':
           description: OK
@@ -43,7 +67,7 @@ paths:
   /api/v1/ask/stream:
     get:
       summary: Streamed answer (server-sent events)
-      description: 'Roles: engineer, operator'
+      description: 'Roles: engineer, operator, planner, admin'
       responses:
         '200':
           description: OK
@@ -208,6 +232,8 @@ components:
         title: *id001
         version: *id001
         effective: *id001
+        csv_base64: *id001
+        csv_filename: *id001
     Error:
       type: object
       required:

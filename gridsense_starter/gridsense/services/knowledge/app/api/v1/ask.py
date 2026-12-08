@@ -1,23 +1,70 @@
 """RAG query endpoints: POST /api/v1/ask and GET /api/v1/ask/stream."""
 from __future__ import annotations
 
+import json
+import urllib.request
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.core.security import require_role
+from app.core import config
 from app.schemas.knowledge import AnswerOut, QuestionIn
 from app.services.rag_pipeline import answer_question, stream_answer_sse
 
 router = APIRouter(tags=["knowledge"])
 
 
+def _service_get(url: str, token: str) -> dict:
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=8) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+@router.get("/reports/models")
+def model_report(request: Request, _user: dict = Depends(require_role("operator"))):
+    """Compose a report from live forecast and anomaly outputs, preserving both model versions."""
+    token = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    try:
+        forecast = _service_get(f"{config.FORECAST_API_URL}/api/v1/forecast/summary", token)
+        anomalies = _service_get(f"{config.ANOMALY_API_URL}/api/v1/anomalies?top_k=10", token)
+        forecast_model = _service_get(f"{config.FORECAST_API_URL}/model-info", token)
+        anomaly_model = _service_get(f"{config.ANOMALY_API_URL}/model-info", token)
+    except Exception:
+        raise HTTPException(status_code=503, detail="Forecast or anomaly service is unavailable")
+    return {
+        "report": "Forecast and anomaly assessment",
+        "forecast": forecast,
+        "forecast_model": forecast_model,
+        "anomalies": anomalies,
+        "anomaly_model": anomaly_model,
+        "caveat": "Forecasts are model estimates; anomaly scores rank unusual meters for inspection and do not prove theft.",
+    }
+
+
+@router.get("/skills")
+def available_skills(_user: dict = Depends(require_role("engineer", "operator", "planner", "admin"))):
+    """Expose assistant capabilities according to the authenticated user's RBAC role."""
+    role = _user["role"]
+    skills = [{"id": "knowledge_qa", "label": "GridSense knowledge Q&A", "mode": "read"}]
+    if role == "operator":
+        skills += [
+            {"id": "forecast_assessment", "label": "Assess forecast", "mode": "read"},
+            {"id": "anomaly_assessment", "label": "Assess anomalies", "mode": "read"},
+            {"id": "operations_triage", "label": "Prepare operations triage", "mode": "approval_required"},
+            {"id": "model_report", "label": "Generate forecast and anomaly report", "mode": "read"},
+        ]
+    if role == "admin":
+        skills += [{"id": "csv_ingestion", "label": "Index CSV data", "mode": "write"}]
+    return {"role": role, "skills": skills}
+
+
 @router.post("/ask", response_model=AnswerOut)
 def ask_question(
     body: QuestionIn,
     request: Request,
-    _user: dict = Depends(require_role("engineer", "operator")),
+    _user: dict = Depends(require_role("engineer", "operator", "planner", "admin")),
 ):
     """Return a grounded, cited answer from current GridSense documents, or an explicit refusal."""
     store = getattr(request.app.state, "index_store", None)
@@ -40,7 +87,7 @@ def ask_stream(
     request: Request,
     question: Annotated[str, Query(min_length=2, max_length=2000)],
     doc_type: Annotated[str | None, Query(max_length=32)] = None,
-    _user: dict = Depends(require_role("engineer", "operator")),
+    _user: dict = Depends(require_role("engineer", "operator", "planner", "admin")),
 ):
     """Stream a verified answer over Server-Sent Events (never streams unverified claims)."""
     store = getattr(request.app.state, "index_store", None)

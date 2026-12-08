@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost, type ApiError } from "../../api/client";
-import type { Answer, DocCreateInput, DocItem, DocList, StreamEvent } from "./types";
+import type { Answer, DocCreateInput, DocItem, DocList, ModelReport, SkillCatalog, StreamEvent } from "./types";
 
 const TOKEN_KEY = "gridsense.access_token";
 
@@ -13,6 +13,14 @@ export function askKnowledge(
 
 export function fetchDocuments(): Promise<DocList> {
   return apiGet<DocList>("/api/v1/documents");
+}
+
+export function fetchSkills(): Promise<SkillCatalog> {
+  return apiGet<SkillCatalog>("/api/v1/skills");
+}
+
+export function fetchModelReport(): Promise<ModelReport> {
+  return apiGet<ModelReport>("/api/v1/reports/models");
 }
 
 export function ingestDocument(payload: DocCreateInput): Promise<DocItem> {

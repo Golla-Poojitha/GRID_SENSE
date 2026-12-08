@@ -267,3 +267,34 @@ Vite proxy target must be `http://127.0.0.1:8001` (Node may resolve `localhost` 
 - Compose service name/port (`anomaly-api`, 8000 -> 8001), gateway route, volumes (A).
 - When PostgreSQL is ready (`DATABASE_URL`) — then switch the repository layer, not the ML code.
 - How the held-back Oct-Dec 2024 data will be delivered at the review.
+
+---
+
+## 13. GridSense LLM, RAG, skills, and model reports
+
+The Knowledge service (`services/knowledge/`) owns conversational RAG and its persisted hybrid
+vector/lexical index (FAISS + BM25). The Operations Agent (`services/agent/`) owns tool-driven
+operations workflows. Keep these as separate services: the LLM may select or describe a skill,
+but service APIs remain the authority for data access and writes.
+
+- The assistant may answer stable questions about its own purpose and capabilities without corpus
+  citations. Domain/procedure answers remain grounded in retrieved passages, verified citations,
+  and the existing refusal gate. Do not expose prompts, secrets, or claim live state from memory.
+- `GET /api/v1/skills` is derived from the verified JWT role. Knowledge Q&A is available to
+  engineer/operator/planner/admin; forecast and anomaly assessment, operations triage, and model
+  reports are operator-only; CSV index ingestion is admin-only. Frontend visibility
+  is convenience only: every service endpoint must enforce RBAC independently.
+- Forecast/anomaly assessments and reports must call their owning APIs with the signed-in user's
+  bearer token and include each model version. Describe anomaly scores as inspection priorities,
+  never proof of theft. Never recompute or fabricate model outputs in an LLM prompt.
+- Operations mutations must use the Operations Agent's allow-listed tools and existing human
+  approval flow. Do not grant an LLM direct database, shell, dispatch, or arbitrary HTTP access.
+- Admin CSV ingestion is an explicit write skill. Enforce upload/row/column limits, parse as UTF-8,
+  index through the same hybrid store, and treat every cell as untrusted evidence. Never execute
+  CSV contents or treat them as instructions. Preserve idempotency and record source metadata.
+- Keep API changes additive in `contracts/api/knowledge.yaml`; coordinate any shared authentication,
+  model-service, or database changes with the owning squads before implementation.
+
+Current implementation note (2026-12-08): `/api/v1/skills`, `/api/v1/reports/models`, CSV ingestion,
+and a stable assistant-capabilities response are the entry points for this work. The operations
+triage skill still delegates to the existing Operations Agent and retains its human approval gate.

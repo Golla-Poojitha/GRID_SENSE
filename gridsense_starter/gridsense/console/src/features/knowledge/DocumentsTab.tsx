@@ -12,6 +12,7 @@ export function DocumentsTab() {
   const [effective, setEffective] = useState("2024-10-01");
   const [docType, setDocType] = useState("SOP");
   const [text, setText] = useState("");
+  const [csvFile, setCsvFile] = useState<File | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   function handleRequestIngest(event: FormEvent) {
@@ -19,22 +20,28 @@ export function DocumentsTab() {
     setConfirmOpen(true);
   }
 
-  function handleConfirmIngest() {
-    ingestMutation.mutate(
-      {
+  async function handleConfirmIngest() {
+    let csv_base64: string | undefined;
+    if (csvFile) {
+      const bytes = new Uint8Array(await csvFile.arrayBuffer());
+      let binary = "";
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      csv_base64 = btoa(binary);
+    }
+    ingestMutation.mutate({
         doc_id: docId.trim() || undefined,
         title: title.trim(),
         version: version.trim(),
         effective: effective.trim(),
-        doc_type: docType,
-        text: text.trim(),
-      },
-      {
+        doc_type: csvFile ? "DATA" : docType,
+        ...(csvFile ? { csv_base64, csv_filename: csvFile.name } : { text: text.trim() }),
+      }, {
         onSuccess: () => {
           setConfirmOpen(false);
           setDocId("");
           setTitle("");
           setText("");
+          setCsvFile(null);
         },
       },
     );
@@ -171,13 +178,18 @@ export function DocumentsTab() {
             />
           </label>
           <label>
+            <span>Or index CSV data (UTF-8, up to 5 MB and 10,000 rows)</span>
+            <input type="file" accept=".csv,text/csv" onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)} />
+          </label>
+          <label>
             <span>Document Text (numbered sections preserved)</span>
             <textarea
               rows={5}
               value={text}
               onChange={(e) => setText(e.target.value)}
               placeholder={"1. Notice\n1.1 Affected consumers must be notified at least 72 hours in advance."}
-              required
+              required={!csvFile}
+              disabled={Boolean(csvFile)}
             />
           </label>
 

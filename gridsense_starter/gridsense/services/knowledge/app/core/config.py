@@ -53,3 +53,7 @@ LLM_MODEL = os.getenv("LLM_MODEL", "openai/gpt-oss-20b")
 LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "25.0"))
 LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.0"))
 LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "600"))
+
+# Internal GridSense APIs used by the authenticated model-report skill.
+FORECAST_API_URL = os.getenv("FORECAST_API_URL", "http://127.0.0.1:8002")
+ANOMALY_API_URL = os.getenv("ANOMALY_API_URL", "http://127.0.0.1:8001")

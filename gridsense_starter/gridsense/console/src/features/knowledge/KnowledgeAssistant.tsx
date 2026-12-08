@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { ApiError } from "../../api/client";
-import { askKnowledge, streamKnowledgeAnswer } from "./api";
+import { askKnowledge, fetchModelReport, fetchSkills, streamKnowledgeAnswer } from "./api";
 import { CitationDrawer } from "./CitationDrawer";
 import { DocumentsTab } from "./DocumentsTab";
 import {
@@ -8,7 +9,7 @@ import {
   KnowledgeErrorBanner,
   KnowledgeLoadingSkeleton,
 } from "./StateViews";
-import type { Answer, Citation, FeedbackChoice } from "./types";
+import type { Answer, Citation, FeedbackChoice, ModelReport } from "./types";
 import "./knowledge.css";
 
 type ActiveTab = "ask" | "documents";
@@ -28,6 +29,10 @@ export default function KnowledgeAssistant() {
 
   const [pendingFeedback, setPendingFeedback] = useState<FeedbackChoice | null>(null);
   const [submittedFeedback, setSubmittedFeedback] = useState<FeedbackChoice | null>(null);
+  const skillsQuery = useQuery({ queryKey: ["knowledge", "skills"], queryFn: fetchSkills, retry: false });
+  const [modelReport, setModelReport] = useState<ModelReport | null>(null);
+  const [reportError, setReportError] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -155,6 +160,25 @@ export default function KnowledgeAssistant() {
         <DocumentsTab />
       ) : (
         <>
+          {skillsQuery.data && <section className="knowledge-card" aria-label="Available assistant skills">
+            <div className="knowledge-card-header"><h2>Available skills · {skillsQuery.data.role}</h2></div>
+            <div className="knowledge-citation-chips">
+              {skillsQuery.data.skills.map((skill) => <span className="knowledge-status-badge current" key={skill.id}>
+                {skill.label} · {skill.mode.replace(/_/g, " ")}
+              </span>)}
+            </div>
+            {skillsQuery.data.skills.some((skill) => skill.id === "model_report") && <button type="button"
+              className="knowledge-btn-secondary" disabled={reportBusy} onClick={() => {
+                setReportBusy(true); setReportError("");
+                void fetchModelReport().then(setModelReport).catch((err: ApiError) => setReportError(err.message)).finally(() => setReportBusy(false));
+              }}>{reportBusy ? "Generating report…" : "Generate forecast & anomaly report"}</button>}
+            {reportError && <p className="knowledge-refusal-reason" role="alert">{reportError}</p>}
+            {modelReport && <section aria-label="Forecast and anomaly model report">
+              <p>{modelReport.caveat}</p>
+              <pre>{JSON.stringify({ forecast_model: modelReport.forecast_model, forecast: modelReport.forecast,
+                anomaly_model: modelReport.anomaly_model, anomalies: modelReport.anomalies }, null, 2)}</pre>
+            </section>}
+          </section>}
           <form className="knowledge-query-bar" onSubmit={handleSubmit} aria-label="Ask Knowledge Assistant">
             <div className="knowledge-input-group">
               <label htmlFor="knowledge-question" className="knowledge-sr-only">

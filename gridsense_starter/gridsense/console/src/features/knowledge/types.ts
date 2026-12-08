@@ -38,13 +38,26 @@ export type DocList = {
   items: DocItem[];
 };
 
+export type AssistantSkill = { id: string; label: string; mode: "read" | "write" | "approval_required" };
+export type SkillCatalog = { role: string; skills: AssistantSkill[] };
+export type ModelReport = {
+  report: string;
+  forecast: Record<string, unknown>;
+  forecast_model: Record<string, unknown>;
+  anomalies: Record<string, unknown>;
+  anomaly_model: Record<string, unknown>;
+  caveat: string;
+};
+
 export type DocCreateInput = {
   doc_id?: string;
   title: string;
   version: string;
   effective: string;
   doc_type: string;
-  text: string;
+  text?: string;
+  csv_base64?: string;
+  csv_filename?: string;
 };
 
 export type StreamEvent =
