@@ -41,16 +41,16 @@ export default function MeterDetail({ meterId }: { meterId: string | null }) {
       <div className="chart-wrap">
         <ResponsiveContainer width="100%" height={260}>
           <ComposedChart data={chartData} margin={{ top: 8, right: 10, bottom: 8, left: 0 }}>
-            <CartesianGrid stroke="#e8edf3" vertical={false} />
-            <XAxis dataKey="day" tickFormatter={formatDate} tick={{ fill: "#68758a", fontSize: 11 }} minTickGap={24} />
-            <YAxis label={{ value: "kWh per day", angle: -90, position: "insideLeft", fill: "#68758a", fontSize: 11 }} tick={{ fill: "#68758a", fontSize: 11 }} />
+            <CartesianGrid stroke="rgba(255,255,255,0.07)" vertical={false} />
+            <XAxis dataKey="day" tickFormatter={formatDate} tick={{ fill: "#8E98B3", fontSize: 11 }} minTickGap={24} />
+            <YAxis label={{ value: "kWh per day", angle: -90, position: "insideLeft", fill: "#8E98B3", fontSize: 11 }} tick={{ fill: "#8E98B3", fontSize: 11 }} />
             <Tooltip labelFormatter={(label) => formatDate(String(label))}
               formatter={(value, name) => [formatKwh(typeof value === "number" ? value : null), String(name)]} />
             <Legend />
-            <Area dataKey="bandBase" stackId="peer-band" stroke="none" fill="#dbeafe" fillOpacity={0} name="Peer range base" legendType="none" connectNulls={false} />
-            <Area dataKey="bandRange" stackId="peer-band" stroke="none" fill="#bfdbfe" fillOpacity={0.62} name="Peer 25th–75th percentile" connectNulls={false} />
-            <Line dataKey="peer" name="Peer median" stroke="#6b7280" strokeWidth={2} dot={false} connectNulls={false} />
-            <Line dataKey="meter" name="Meter use" stroke="#155eef" strokeWidth={2.5} dot={false} connectNulls={false} />
+            <Area dataKey="bandBase" stackId="peer-band" stroke="none" fill="#00E5FF" fillOpacity={0} name="Peer range base" legendType="none" connectNulls={false} />
+            <Area dataKey="bandRange" stackId="peer-band" stroke="none" fill="#00E5FF" fillOpacity={0.16} name="Peer 25th–75th percentile" connectNulls={false} />
+            <Line dataKey="peer" name="Peer median" stroke="#8E98B3" strokeWidth={2} strokeDasharray="4 4" dot={false} connectNulls={false} />
+            <Line dataKey="meter" name="Meter use" stroke="#9CE62E" strokeWidth={2.5} dot={false} connectNulls={false} />
           </ComposedChart>
         </ResponsiveContainer>
       </div>

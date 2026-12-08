@@ -87,11 +87,11 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
       <div className="forecast-chart-wrap">
         <ResponsiveContainer width="100%" height={300}>
           <ComposedChart data={data} margin={{ top: 14, right: 18, bottom: 10, left: 6 }}>
-            <CartesianGrid stroke="#e8edf3" vertical={false} />
+            <CartesianGrid stroke="rgba(255,255,255,0.07)" vertical={false} />
             <XAxis
               dataKey="ts"
               tickFormatter={formatIstHourTick}
-              tick={{ fill: "#68758a", fontSize: 11 }}
+              tick={{ fill: "#8E98B3", fontSize: 11 }}
               minTickGap={28}
             />
             <YAxis
@@ -99,10 +99,10 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
                 value: "Power (kW)",
                 angle: -90,
                 position: "insideLeft",
-                fill: "#68758a",
+                fill: "#8E98B3",
                 fontSize: 11,
               }}
-              tick={{ fill: "#68758a", fontSize: 11 }}
+              tick={{ fill: "#8E98B3", fontSize: 11 }}
             />
             <Tooltip
               labelFormatter={(label) => `${formatIstDateTime(String(label))} IST`}
@@ -128,8 +128,8 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
                   dataKey="bandRange"
                   stackId="interval"
                   stroke="none"
-                  fill="#bfdbfe"
-                  fillOpacity={0.55}
+                  fill="#00E5FF"
+                  fillOpacity={0.16}
                   name="P10–P90 interval"
                   connectNulls={false}
                 />
@@ -138,16 +138,16 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
             {ratedKw != null && ratedKw > 0 && (
               <ReferenceLine
                 y={ratedKw}
-                stroke="#d97706"
+                stroke="#FBBF24"
                 strokeDasharray="4 4"
-                label={{ value: `Rated ${ratedKw} kW`, fill: "#b45309", fontSize: 11, position: "insideTopRight" }}
+                label={{ value: `Rated ${ratedKw} kW`, fill: "#FBBF24", fontSize: 11, position: "insideTopRight" }}
               />
             )}
             {hasActuals && (
               <Line
                 dataKey="actual_kw"
                 name="Actual (kW)"
-                stroke="#17243b"
+                stroke="#00E5FF"
                 strokeWidth={2.5}
                 dot={false}
                 connectNulls={false}
@@ -156,7 +156,7 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
             <Line
               dataKey="predicted_kw"
               name="Forecast (kW)"
-              stroke="#155eef"
+              stroke="#9CE62E"
               strokeWidth={2.5}
               strokeDasharray="6 4"
               dot={false}
@@ -166,9 +166,9 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
               <ReferenceDot
                 x={peakPoint.target_ts}
                 y={peakPoint.predicted_kw}
-                r={5}
-                fill="#d97706"
-                stroke="#ffffff"
+                r={5.5}
+                fill="#FBBF24"
+                stroke="#090B14"
                 strokeWidth={2}
               />
             )}
