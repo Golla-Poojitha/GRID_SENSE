@@ -13,7 +13,8 @@ from dataclasses import dataclass, field
 from app.repositories.reference_data import ReferenceData
 
 METER_IN_TEXT = re.compile(r"\bM\d{6}\b", re.IGNORECASE)
-CONF_CONSUMER, CONF_AREA, CONF_TEXT = 1.0, 0.9, 0.8
+FEEDER_IN_TEXT = re.compile(r"\b(?:F\s*[-_ ]?\s*(\d{1,2})|feeder\s+(\d{1,2}))\b", re.IGNORECASE)
+CONF_CONSUMER, CONF_FEEDER, CONF_AREA, CONF_TEXT = 1.0, 0.95, 0.9, 0.8
 
 
 @dataclass
@@ -42,6 +43,7 @@ def _norm(s: str | None) -> str:
 class FeederResolver:
     def __init__(self, ref: ReferenceData):
         self.meter_feeder = dict(zip(ref.meters["meter_id"], ref.meters["feeder_id"]))
+        self.valid_feeders = {str(fid).strip().upper() for fid in ref.feeders["feeder_id"]}
         # place name -> set of feeders (a set, so an ambiguous name is detected instead of overwritten)
         self.place_feeders: dict[str, set[str]] = {}
         for _, row in ref.feeders.iterrows():
@@ -63,7 +65,25 @@ class FeederResolver:
         return None, None, ""
 
     def _from_area(self, area_text: str | None) -> set[str]:
-        return set(self.place_feeders.get(_norm(area_text), set()))
+        normed = _norm(area_text)
+        if not normed:
+            return set()
+        exact = self.place_feeders.get(normed)
+        if exact:
+            return set(exact)
+        padded = f" {normed} "
+        found = [name for name in self.place_names if f" {name} " in padded]
+        return set().union(*(self.place_feeders[n] for n in found)) if found else set()
+
+    def _from_feeder_id(self, area_text: str | None, text: str) -> set[str]:
+        found: set[str] = set()
+        for source in (_text(area_text), _text(text)):
+            for match in FEEDER_IN_TEXT.finditer(source):
+                num = int(match.group(1) or match.group(2))
+                fid = f"F{num:02d}"
+                if fid in self.valid_feeders:
+                    found.add(fid)
+        return found
 
     def _from_text(self, text: str) -> tuple[set[str], list[str]]:
         padded = f" {_norm(text)} "
@@ -81,18 +101,31 @@ class FeederResolver:
     def resolve(self, consumer_ref: str | None, area_text: str | None, text: str) -> Resolution:
         consumer_ref, area_text, text = _text(consumer_ref), _text(area_text), _text(text)
         meter_feeder, meter_id, meter_method = self._from_meter(consumer_ref, text)
+        explicit_feeders = self._from_feeder_id(area_text, text)
         area_feeders = self._from_area(area_text)
         text_feeders, names = self._from_text(text)
         place_feeders = area_feeders or text_feeders
 
         if meter_feeder:
-            if place_feeders and meter_feeder not in place_feeders:     # meter says one feeder, place says another
+            conflict_feeders = {f for f in (place_feeders | explicit_feeders) if f != meter_feeder}
+            if conflict_feeders:     # meter says one feeder, place or feeder ID says another
                 return Resolution(None, 0.0, "conflict",
-                                  f"meter {meter_id} is on {meter_feeder} but the place points to {sorted(place_feeders)}",
-                                  sorted({meter_feeder, *place_feeders}))
+                                  f"meter {meter_id} is on {meter_feeder} but the location points to {sorted(conflict_feeders)}",
+                                  sorted({meter_feeder, *conflict_feeders}))
             return Resolution(meter_feeder, CONF_CONSUMER, meter_method, f"meter {meter_id} is on {meter_feeder}",
                               [meter_feeder])
         unknown = f"consumer_ref {consumer_ref!r} not found; " if consumer_ref.strip() else ""
+
+        if explicit_feeders:
+            if len(explicit_feeders) > 1:
+                return Resolution(None, 0.0, "ambiguous", f"{unknown}multiple feeders mentioned: {sorted(explicit_feeders)}",
+                                  sorted(explicit_feeders))
+            fid = next(iter(explicit_feeders))
+            if place_feeders and fid not in place_feeders:
+                return Resolution(None, 0.0, "conflict",
+                                  f"{unknown}feeder {fid} conflicts with place pointing to {sorted(place_feeders)}",
+                                  sorted({fid, *place_feeders}))
+            return Resolution(fid, CONF_FEEDER, "feeder_id", f"{unknown}feeder {fid} explicitly provided", [fid])
 
         if area_feeders:
             if len(area_feeders) == 1:
@@ -107,4 +140,4 @@ class FeederResolver:
             return Resolution(None, 0.0, "ambiguous", f"{unknown}text mentions places on several feeders: {names}",
                               sorted(text_feeders))
         where = f"area {area_text!r} unknown; " if area_text.strip() else ""
-        return Resolution(None, 0.0, "unmatched", f"{unknown}{where}no known meter or place found", [])
+        return Resolution(None, 0.0, "unmatched", f"{unknown}{where}no known meter, feeder, or place found", [])

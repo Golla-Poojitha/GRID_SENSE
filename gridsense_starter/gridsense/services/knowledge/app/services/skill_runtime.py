@@ -25,12 +25,17 @@ SKILL_PERMISSION = {
 }
 
 _TRIAGE_INTENT = re.compile(
-    r"\b(?:prepare|start|create|open|submit|begin)\b.{0,60}\btriage\b|\btriage\s+(?:this|the|complaint)\b",
+    r"\b(?:prepare|start|create|open|submit|begin|raise|log|file|make)\b.{0,60}\b(?:triage|ticket)\b"
+    r"|\b(?:please\s+)?triage\s+(?:this|the|a|an|complaint|issue|outage|power|meter|feeder|M\d{6}|F\d{1,2})\b",
     re.I,
 )
 _METER_ID = re.compile(r"\bM\d{6}\b", re.I)
 _AREA_FIELD = re.compile(r"\b(?:area|location)\s*(?:is|:)\s*([^\n,;]+)", re.I)
-_AREA_PHRASE = re.compile(r"\b(?:at|in)\s+([A-Za-z][A-Za-z .'-]{1,55})", re.I)
+_AREA_PHRASE = re.compile(
+    r"\b(?:at|in|near)\s+([A-Za-z][A-Za-z .'-]{1,50}?)(?=\s+(?:since|for|from|because|with|meter|feeder|consumer|M\d{6}|F\d{1,2})\b|[,.;\n]|$)",
+    re.I,
+)
+_GENERIC_PLACES = {"home", "my home", "my house", "our house", "the house", "house", "my shop", "the building", "my area", "the area"}
 _RUN_ID = re.compile(r"\bRUN-[0-9a-f]{12}\b", re.I)
 _OPERATIONAL_ISSUE_SIGNAL = re.compile(
     r"\b(?:power|electric(?:ity|al)?|outage|supply|voltage|meter|feeder|transformer|pole|wire|line|"
@@ -118,29 +123,33 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
         return {"state": "cancelled", "message": "Triage preparation cancelled. No run was created."}
 
     initial = re.sub(
-        r"^\s*(?:please\s+)?(?:prepare|start|create|open|submit|begin)\s+(?:a\s+|an\s+|new\s+)?(?:operations?\s+)?triage(?:\s+(?:for|about))?\s*[:\-]?\s*",
+        r"^\s*(?:please\s+)?(?:(?:prepare|start|create|open|submit|begin|raise|log|file|make)\s+(?:a\s+|an\s+|new\s+)?(?:operations?\s+)?(?:triage|ticket)|triage)(?:\s+(?:for|about))?\s*[:\-]?\s*",
         "", query, flags=re.I,
     ) if not collecting else query
     previous_text = str(workflow.get("text", "")) if collecting else ""
     complaint_text = "\n".join(part.strip() for part in (previous_text, initial) if part.strip())
     meter = _METER_ID.search(initial) or _METER_ID.search(complaint_text)
+    feeder = _feeder_filter(initial) or _feeder_filter(complaint_text)
     area_match = (_AREA_FIELD.search(initial) or _AREA_PHRASE.search(initial)
                   or _AREA_FIELD.search(complaint_text) or _AREA_PHRASE.search(complaint_text))
     area = area_match.group(1).strip().rstrip(" .") if area_match else ""
     area = re.sub(r"\s+(?:meter\s+id|consumer\s+ref)\s*[:=]?.*$", "", area, flags=re.I).strip()
+    if area.lower() in _GENERIC_PLACES:
+        area = ""
 
-    issue_text = re.sub(r"\b(?:M\d{6}|C\d{5})\b", " ", complaint_text, flags=re.I)
-    issue_text = re.sub(r"\b(?:meter(?:\s+id)?|consumer\s+ref)\b\s*[:=]?", " ", issue_text, flags=re.I)
-    issue_text = re.sub(r"\b(?:area|location)\s*(?:is|:)\s*[^\n,;]+", " ", issue_text, flags=re.I)
-    issue_text = re.sub(r"\b(?:at|in)\s+[A-Za-z][A-Za-z .'-]{1,55}", " ", issue_text, flags=re.I)
-    issue_text = re.sub(r"\b(?:prepare|start|create|open|submit|begin|operations?|triage|please|for|about)\b", " ", issue_text, flags=re.I)
-    issue_words = re.findall(r"[A-Za-z]{2,}", issue_text)
-    has_issue = len(issue_words) >= 2 and bool(_OPERATIONAL_ISSUE_SIGNAL.search(issue_text))
+    issue_check = re.sub(r"\b(?:M\d{6}|C\d{5}|F\s*[-_ ]?\s*\d{1,2})\b", " ", complaint_text, flags=re.I)
+    issue_check = re.sub(r"\b(?:meter(?:\s+id)?|consumer\s+ref|feeder\s+\d{1,2})\b\s*[:=]?", " ", issue_check, flags=re.I)
+    issue_check = re.sub(r"\b(?:area|location)\s*(?:is|:)\s*[^\n,;]+", " ", issue_check, flags=re.I)
+    if area:
+        issue_check = re.sub(r"\b(?:at|in|near)\s+" + re.escape(area) + r"\b", " ", issue_check, flags=re.I)
+    issue_check = re.sub(r"\b(?:prepare|start|create|open|submit|begin|raise|log|file|make|operations?|triage|ticket|please|for|about)\b", " ", issue_check, flags=re.I)
+    issue_words = re.findall(r"[A-Za-z]{2,}", issue_check)
+    has_issue = len(issue_words) >= 2 and bool(_OPERATIONAL_ISSUE_SIGNAL.search(issue_check))
     missing: list[str] = []
     if not has_issue:
         missing.append("what happened (a clear, observable electricity or equipment issue, without guessing its cause)")
-    if not meter and not area:
-        missing.append("a known meter ID (for example M000105) or exact known area")
+    if not meter and not feeder and not area:
+        missing.append("a known meter ID (for example M000105), feeder ID (for example F01), or exact known area")
     if missing:
         workflow.update({"kind": "triage", "phase": "collecting_details", "text": complaint_text})
         return {
@@ -149,24 +158,27 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
             "missing": missing,
         }
 
-    issue_text = re.sub(r"\s+", " ", issue_text).strip(" ,.;:-")
-    payload: dict[str, Any] = {"text": issue_text, "channel": "assistant"}
+    # Preserve full clean complaint text (including location context) so FeederResolver never loses area mentions.
+    clean_text = re.sub(r"\s+", " ", complaint_text).strip(" ,.;:-")
+    payload: dict[str, Any] = {"text": clean_text, "channel": "assistant"}
     if meter:
         payload["consumer_ref"] = meter.group(0).upper()
     if area:
         payload["area_text"] = area
+    elif feeder:
+        payload["area_text"] = feeder
     run = _gateway_call(request, "POST", "/api/v1/triage", payload)
     status = run.get("status")
     if status == "pending_approval":
         workflow.clear()
         workflow.update({"kind": "triage", "phase": "awaiting_review", "run_id": run.get("run_id")})
     elif status == "escalated" and re.search(r"(unmatched|ambiguous|conflict|unclear)", str(run.get("escalation_reason", "")), re.I):
-        workflow.update({"kind": "triage", "phase": "collecting_details", "text": complaint_text})
+        workflow.update({"kind": "triage", "phase": "collecting_details", "text": re.sub(r"\s+", " ", issue_check).strip(" ,.;:-")})
         reason = str(run.get("escalation_reason", ""))
         question = ("The Operations Agent escalated that run because the location could not be resolved. "
-                    "Please provide a valid meter ID (for example M000105) or the exact known area name, then I can prepare a new triage.")
+                    "Please provide a valid meter ID (for example M000105), feeder ID (for example F01), or the exact known area name, then I can prepare a new triage.")
         if re.search(r"unclear", reason, re.I):
-            question = "The Operations Agent escalated that run because the complaint was unclear. Please clarify what happened and include a known meter ID or exact area before I prepare a new triage."
+            question = "The Operations Agent escalated that run because the complaint was unclear. Please clarify what happened and include a known meter ID, feeder ID, or exact area before I prepare a new triage."
         return {"state": "escalated_needs_clarification", "run": run, "question": question,
                 "runbook": guidance}
     else:
@@ -174,13 +186,14 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
     follow_up = ""
     if status == "pending_approval":
         follow_up = (
-            "Would you like to review this run now? Activate the Review and approve operation run skill and reply YES. "
+            "Would you like to review this run now so you can approve it and generate a ticket number? "
+            "Activate the Review and approve operation run skill and reply YES. "
             "Reviewing does not approve it; you must separately choose approve or reject and confirm YES."
             if "operations:approve" in set(user.get("permissions", [])) else
-            "This run is in the shared Pending approval queue for an authorized Admin or Operator to review in Operations."
+            "This run is in the shared Pending approval queue for an authorized Admin or Operator to review and approve in Operations."
         )
     return {"state": "created", "run": run,
-            "message": "The Operations Agent returned this triage result.",
+            "message": "The Operations Agent created this triage run.",
             "question": follow_up or None,
             "runbook": guidance}
 
@@ -250,8 +263,12 @@ def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow
             "notes": "Confirmed in Agentic Assistant after run review",
         })
         _clear_workflow(workflow)
-        return {"state": "decision_submitted", "run": outcome,
-                "message": f"The Operations Agent recorded the {decision} decision."}
+        ticket_id = outcome.get("ticket_id")
+        if decision == "approve" and ticket_id:
+            msg = f"The Operations Agent approved {run_id} and created ticket {ticket_id}."
+        else:
+            msg = f"The Operations Agent recorded the {decision} decision for {run_id}."
+        return {"state": "decision_submitted", "run": outcome, "ticket_id": ticket_id, "message": msg}
 
     if run_match and re.search(r"\b(review|inspect|show|details?)\b", lower):
         run_id = run_match.group(0).upper()

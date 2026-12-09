@@ -365,3 +365,12 @@ with the run link disabled in that case. Platform gateway RBAC requires `operati
 new ticket endpoint. Contract, Agent API, Platform RBAC, and Operations UI tests cover these paths.
 
 Agentic Operations Q&A and reply-format update (2026-12-09): `services/knowledge/docs/AGENTIC-OPS-QA-01.md` is a reviewed Q&A guide seeded with the Operations runbook and guardrails into the persistent hybrid index. It grounds triage prerequisites, clarification for unsupported allegations, run review, explicit approval/rejection, ticket creation and lookup, and human-readable responses. The assistant now refuses generated `<operations_triage>` / `<operations_approve>` pseudo-tags as tool calls and returns a plain-language safe message; the output is sanitized before chat persistence. Triage creation also requires an observable electricity/equipment issue signal in addition to issue text and a resolvable location, so an accusation without an observable problem asks for clarification and makes no API call. This is retrieval augmentation: the maintained Q&A improves indexed answers but does not retrain model weights. Admins can add sourced, reviewed Q&A through the existing Admin Document Corpus ingestion; arbitrary chat/model output is never auto-indexed.
+
+Reliable triage creation and ticket reporting update (2026-12-09): `services/agent/app/services/feeder_resolution.py`
+now supports longest-match substring lookup for noisy `area_text` values (e.g., `"Harbour Road since morning"`) and
+explicit valid feeder IDs (`F01`–`F12`, confidence `0.95`, method `feeder_id`) while still escalating on conflicts or
+truly unknown/ambiguous locations. `services/knowledge/app/services/skill_runtime.py` broadens triage/ticket request
+detection, stops stripping location context from `payload["text"]`, stops greedy area matching at clause boundaries,
+and always verifies both an observable electricity/equipment issue and a resolvable location (`meter ID`, `feeder ID`,
+or known area) before calling `POST /api/v1/triage`. When a run is approved through the human-approval gate, the
+assistant explicitly returns the generated ticket number (`ticket_id`) in its confirmation response.

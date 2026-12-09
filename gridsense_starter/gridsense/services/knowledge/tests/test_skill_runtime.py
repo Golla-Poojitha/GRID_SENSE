@@ -154,10 +154,46 @@ def test_triage_review_yes_then_approve_requires_run_specific_confirmation(monke
     result, _ = skill_runtime.execute_active_skills(request=object(), query="yes",
         active=["operations_approve"], user=user, workflow=workflow)
     assert result["operations_approve"]["run"]["ticket_id"] == "TKT-1"
+    assert result["operations_approve"]["ticket_id"] == "TKT-1"
+    assert "TKT-1" in result["operations_approve"]["message"]
     assert calls[-1] == ("POST", "/api/v1/runs/RUN-012345abcdef/approve", {
         "decision": "approve", "approved_by": "admin-1", "notes": "Confirmed in Agentic Assistant after run review",
     })
     assert workflow == {}
+
+
+def test_triage_handles_natural_ticket_request_noisy_area_and_feeder_id(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _request: {"available": True, "citations": []})
+    monkeypatch.setattr(
+        skill_runtime,
+        "_gateway_call",
+        lambda _req, method, path, body=None: calls.append((method, path, body))
+        or {"run_id": "RUN-abcdef012345", "status": "pending_approval"},
+    )
+    user = {"sub": "op-1", "permissions": ["operations:use", "operations:approve"]}
+
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="Create a ticket for sparking pole at Harbour Road since morning",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert results["operations_triage"]["run"]["status"] == "pending_approval"
+    assert calls[0][2]["area_text"] == "Harbour Road"
+    assert "Harbour Road" in calls[0][2]["text"]
+
+    calls.clear()
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="Please triage power outage on feeder 3",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert results["operations_triage"]["run"]["status"] == "pending_approval"
+    assert calls[0][2]["area_text"] == "F03"
 
 
 def test_chat_output_redacts_api_keys_and_secret_assignments() -> None:
