@@ -127,7 +127,7 @@ function RunDetails({ detail, onDeleted, onDecisionSuccess }: { detail: RunDetai
   const deletion = useDeleteRun();
   const approvedBy = subjectFromToken();
   const mayDelete = canDeleteTriage();
-  const canDecide = detail.status === "pending_approval";
+  const canDecide = detail.status === "pending_approval" || detail.status === "escalated";
 
   function confirmDecision() {
     if (!confirming || !approvedBy) return;
@@ -169,9 +169,8 @@ function RunDetails({ detail, onDeleted, onDecisionSuccess }: { detail: RunDetai
         disabled={!canDecide || decision.isPending} onClick={() => { decision.reset(); setConfirming("approve"); }}>Approve</button>
         <button className="ops-button ops-button-danger" type="button" disabled={!canDecide || decision.isPending}
           onClick={() => { decision.reset(); setConfirming("reject"); }}>Reject</button></div>
-      {!canDecide && <small role="status">{detail.status === "escalated"
-        ? "This run was escalated and cannot be approved or rejected. Submit a new triage with a clear complaint and a known feeder, meter, or area."
-        : `This run is ${detail.status.replace(/_/g, " ")}. Decisions are available only while a run is pending approval.`}</small>}
+      {!canDecide && <small role="status">{`This run is ${detail.status.replace(/_/g, " ")}. Decisions are available only while a run is pending approval or escalated.`}</small>}
+      {detail.status === "escalated" && <small role="status">This run was escalated for human review. You can still approve or reject it, or submit a new triage with more details.</small>}
       {confirming && <div className="ops-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ops-confirm-title">
         <h4 id="ops-confirm-title">Confirm {confirming === "approve" ? "approval" : "rejection"}</h4>
         <p>Run {detail.run_id} · priority {detail.priority_score?.toFixed(3) ?? "—"} · crew {detail.plan?.crew_recommendation ?? "—"}</p>

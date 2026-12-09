@@ -18,3 +18,13 @@ def test_existing_run_store_adds_soft_delete_columns(tmp_path) -> None:
     with sqlite3.connect(path) as connection:
         columns = {row[1] for row in connection.execute("PRAGMA table_info(agent_runs)")}
     assert {"deleted_at", "deleted_by"} <= columns
+
+
+def test_decide_run_allows_escalated_runs(tmp_path) -> None:
+    store = RunStore(tmp_path / "agent.db")
+    run_id = store.create_run({"text": "Meter M000105 damaged", "channel": "assistant"})
+    store.update_run(run_id, status="escalated", escalation_reason="complaint is unclear - a human must read it")
+    assert store.decide_run(run_id, "approved", "admin-1", "Approved after manual review") is True
+    updated = store.get_run(run_id)
+    assert updated["status"] == "approved"
+    assert updated["decided_by"] == "admin-1"

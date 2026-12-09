@@ -259,4 +259,30 @@ describe("Operations console", () => {
       area_text: "Harbour Road", channel: "app" }));
     expect(await screen.findByText("90% confidence")).toBeInTheDocument();
   });
+
+  it("allows an admin or operator to approve an escalated triage run", async () => {
+    const payload = btoa(JSON.stringify({ sub: "admin-1", role: "admin", permissions: ["operations:use", "operations:approve"] }))
+      .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const token = `header.${payload}.signature`;
+    window.sessionStorage.setItem("gridsense.access_token", token);
+    setApiToken(token);
+    const escalatedRun: Run = { ...pendingRun, status: "escalated", escalation_reason: "complaint is unclear - a human must read it" };
+    const escalatedDetail: RunDetail = { ...detail, status: "escalated", escalation_reason: "complaint is unclear - a human must read it" };
+    let posted: unknown;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/approve")) { posted = JSON.parse(String(init?.body)); return response({ ...escalatedRun, status: "approved" }); }
+      if (url.includes("/api/v1/complaints")) return response(complaint);
+      if (url.endsWith("/api/v1/runs/RUN-1")) return response(escalatedDetail);
+      if (url.includes("/api/v1/runs")) return response({ items: [escalatedRun] });
+      return response({});
+    }));
+    renderConsole();
+    await userEvent.click(await screen.findByRole("button", { name: /RUN-1/ }));
+    const approveBtn = await screen.findByRole("button", { name: "Approve" });
+    expect(approveBtn).toBeEnabled();
+    await userEvent.click(approveBtn);
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm approve" }));
+    await waitFor(() => expect(posted).toEqual({ decision: "approve", approved_by: "admin-1" }));
+  });
 });

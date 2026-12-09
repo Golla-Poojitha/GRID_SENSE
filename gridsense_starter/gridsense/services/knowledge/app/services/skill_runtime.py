@@ -43,6 +43,14 @@ _OPERATIONAL_ISSUE_SIGNAL = re.compile(
     r"flicker\w*|blackout|tamper\w*|leak\w*)\b",
     re.I,
 )
+_DECIDABLE_STATUSES = {"pending_approval", "escalated"}
+_TRIAGE_FORMAT_GUIDE = (
+    "Please provide the details in this format:\n"
+    "- Issue / symptom: <what happened — e.g., no power, voltage fluctuation, meter physically damaged/tampered, or sparking wire>\n"
+    "- Location / ID: <Meter ID (e.g., M000105), Feeder ID (e.g., F03), or exact Area name>\n"
+    "- Safety hazard (if any): <yes/no — mention sparking, fire, smoke, fallen wire, or electric shock>\n"
+    "Example: \"Meter M000105 is physically damaged and there is no power at the premise (no sparking).\""
+)
 
 
 def _gateway_call(request: Request, method: str, path: str, body: dict | None = None) -> dict[str, Any]:
@@ -154,7 +162,10 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
         workflow.update({"kind": "triage", "phase": "collecting_details", "text": complaint_text})
         return {
             "state": "needs_clarification",
-            "question": "Before I create a triage, please provide " + " and ".join(missing) + ". You can reply with both details in one message, or type cancel.",
+            "question": (
+                "Before I create a triage, please provide " + " and ".join(missing) + ".\n\n"
+                + _TRIAGE_FORMAT_GUIDE + "\n\nYou can reply with these details in one message, or type cancel."
+            ),
             "missing": missing,
         }
 
@@ -175,10 +186,17 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
     elif status == "escalated" and re.search(r"(unmatched|ambiguous|conflict|unclear)", str(run.get("escalation_reason", "")), re.I):
         workflow.update({"kind": "triage", "phase": "collecting_details", "text": re.sub(r"\s+", " ", issue_check).strip(" ,.;:-")})
         reason = str(run.get("escalation_reason", ""))
-        question = ("The Operations Agent escalated that run because the location could not be resolved. "
-                    "Please provide a valid meter ID (for example M000105), feeder ID (for example F01), or the exact known area name, then I can prepare a new triage.")
+        question = (
+            "The Operations Agent escalated that run because the location could not be resolved. "
+            "Please provide more details (a valid Meter ID, Feeder ID, or exact known area name) before I prepare a new triage.\n\n"
+            + _TRIAGE_FORMAT_GUIDE
+        )
         if re.search(r"unclear", reason, re.I):
-            question = "The Operations Agent escalated that run because the complaint was unclear. Please clarify what happened and include a known meter ID, feeder ID, or exact area before I prepare a new triage."
+            question = (
+                "The Operations Agent escalated that run because the complaint was unclear. "
+                "Please provide more details about what happened and where it occurred before I prepare a new triage.\n\n"
+                + _TRIAGE_FORMAT_GUIDE
+            )
         return {"state": "escalated_needs_clarification", "run": run, "question": question,
                 "runbook": guidance}
     else:
@@ -227,10 +245,10 @@ def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow
     if lower in {"yes", "y"} and workflow.get("kind") == "triage" and workflow.get("phase") == "awaiting_review":
         run_id = str(workflow.get("run_id", ""))
         detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
-        if detail.get("status") != "pending_approval":
+        if detail.get("status") not in _DECIDABLE_STATUSES:
             _clear_workflow(workflow)
             return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
-                    "message": "This run is no longer pending. No decision was submitted."}
+                    "message": "This run is no longer pending or escalated. No decision was submitted."}
         workflow["phase"] = "awaiting_decision"
         return {"state": "reviewed", "detail": detail,
                 "message": "Review this API-backed plan. Reply `approve` or `reject`; I will ask for a final yes/no confirmation before submitting."}
@@ -241,10 +259,10 @@ def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow
         decision = decision_match.group(1).lower()
         run_id = run_match.group(0).upper() if run_match else str(workflow.get("run_id", ""))
         detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
-        if detail.get("status") != "pending_approval":
+        if detail.get("status") not in _DECIDABLE_STATUSES:
             _clear_workflow(workflow)
             return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
-                    "message": "This run is not pending approval, so no decision was submitted."}
+                    "message": "This run is not pending approval or escalated, so no decision was submitted."}
         workflow.update({"kind": "triage", "phase": "awaiting_confirmation", "run_id": run_id, "decision": decision})
         return {"state": "confirm_decision", "run_id": run_id, "decision": decision,
                 "detail": detail,
@@ -254,10 +272,10 @@ def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow
         run_id = str(workflow.get("run_id", ""))
         decision = workflow.get("decision")
         detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
-        if detail.get("status") != "pending_approval" or decision not in {"approve", "reject"}:
+        if detail.get("status") not in _DECIDABLE_STATUSES or decision not in {"approve", "reject"}:
             _clear_workflow(workflow)
             return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
-                    "message": "This run is not pending approval, so no decision was submitted."}
+                    "message": "This run is not pending approval or escalated, so no decision was submitted."}
         outcome = _gateway_call(request, "POST", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}/approve", {
             "decision": decision, "approved_by": str(user.get("sub", "")),
             "notes": "Confirmed in Agentic Assistant after run review",
@@ -273,9 +291,9 @@ def _approval_skill(request: Request, query: str, user: dict[str, Any], workflow
     if run_match and re.search(r"\b(review|inspect|show|details?)\b", lower):
         run_id = run_match.group(0).upper()
         detail = _gateway_call(request, "GET", f"/api/v1/runs/{urllib.parse.quote(run_id, safe='')}")
-        if detail.get("status") != "pending_approval":
+        if detail.get("status") not in _DECIDABLE_STATUSES:
             return {"state": "not_pending", "run_id": run_id, "status": detail.get("status"),
-                    "message": "This run is not pending approval. No decision is available."}
+                    "message": "This run is not pending approval or escalated. No decision is available."}
         workflow.update({"kind": "triage", "phase": "awaiting_decision", "run_id": run_id})
         return {"state": "reviewed", "detail": detail,
                 "message": "Review this API-backed plan. Reply `approve` or `reject`; I will ask for a final yes/no confirmation before submitting."}

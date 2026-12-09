@@ -151,12 +151,12 @@ class RunStore:
             return [_decode(r) for r in con.execute(sql, [*args, limit]).fetchall()]
 
     def decide_run(self, run_id: str, new_status: str, actor: str, notes: str | None) -> bool:
-        """Move pending_approval -> approved/rejected in ONE statement. False = run was not pending
-        (already decided, escalated, ...): the caller then returns the same answer or 409."""
+        """Move pending_approval or escalated -> approved/rejected in ONE statement. False = run was
+        already decided (approved/rejected/etc.): the caller then returns the same answer or 409."""
         with self._connect() as con:
             cur = con.execute(
                 "UPDATE agent_runs SET status = ?, decided_by = ?, decided_at = ?, decision_notes = ?, updated_at = ?"
-                " WHERE run_id = ? AND status = 'pending_approval'",
+                " WHERE run_id = ? AND status IN ('pending_approval', 'escalated')",
                 (new_status, actor, now_utc(), notes, now_utc(), run_id),
             )
             return cur.rowcount == 1
