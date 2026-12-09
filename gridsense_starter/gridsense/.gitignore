@@ -10,3 +10,4 @@ mlruns/
 services/anomaly/models/
 clean/
 docs/reports/local-data-quality-*.md
+presentation/

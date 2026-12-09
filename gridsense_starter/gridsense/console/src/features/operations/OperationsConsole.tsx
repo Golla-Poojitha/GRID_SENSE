@@ -1,4 +1,6 @@
 import { useState, type FormEvent } from "react";
+import { formatStatus } from "../../shared/format";
+import { RichText } from "../../shared/RichText";
 import { useBriefing, useComplaints, useDeleteRun, useRuns, useTickets, useTriage } from "./api";
 import RunViewer from "./RunViewer";
 import { EmptyState, ErrorState, LoadingState } from "./StateViews";
@@ -15,7 +17,7 @@ const filters: Array<{ label: string; value: RunStatus | "all" }> = [
 ];
 
 function StatusBadge({ status }: { status: string | null | undefined }) {
-  return <span className={`ops-status ops-status-${status ?? "none"}`}>{status ?? "Not triaged"}</span>;
+  return <span className={`ops-status ops-status-${status ?? "none"}`}>{formatStatus(status, "Not triaged")}</span>;
 }
 
 function displayTime(value: string | null): string {
@@ -211,7 +213,7 @@ function BriefingPanel() {
     {briefing.isSuccess && <div className="ops-briefing-content">
       {briefing.data.degraded.length > 0 && <div className="ops-warning" role="status"><strong>Degraded sources</strong>
         <ul>{briefing.data.degraded.map((source) => <li key={source}>{source}</li>)}</ul></div>}
-      <p>{briefing.data.text}</p><div className="ops-source-list"><strong>Sources</strong>
+      <RichText text={briefing.data.text} /><div className="ops-source-list"><strong>Sources</strong>
         {briefing.data.sources.length ? briefing.data.sources.map((source) => <span key={source}>{source}</span>) : <span>None available</span>}</div>
     </div>}
   </section>;

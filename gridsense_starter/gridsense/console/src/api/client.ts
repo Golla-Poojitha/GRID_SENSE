@@ -133,7 +133,18 @@ export async function apiUpload<T>(path: string, file: File): Promise<T> {
   if (bearerToken) headers.set("Authorization", `Bearer ${bearerToken}`);
   const form = new FormData();
   form.append("file", file);
-  const response = await fetch(path, { method: "POST", headers, body: form });
+  let response: Response;
+  try {
+    response = await fetch(path, { method: "POST", headers, body: form });
+  } catch {
+    throw {
+      name: "ApiError",
+      status: 0,
+      code: "service_unavailable",
+      message: unavailableMessageFor(path),
+      requestId: id,
+    } satisfies ApiError;
+  }
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const envelope = isApiErrorEnvelope(payload) ? payload : null;

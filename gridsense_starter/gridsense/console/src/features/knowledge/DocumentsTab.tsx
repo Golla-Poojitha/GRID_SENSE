@@ -1,10 +1,11 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useDocumentsQuery, useIngestDocumentMutation } from "./api";
 import { KnowledgeErrorBanner, KnowledgeLoadingSkeleton } from "./StateViews";
 
-export function DocumentsTab() {
+export function DocumentsTab({ canManageDocuments = true }: { canManageDocuments?: boolean } = {}) {
   const docsQuery = useDocumentsQuery(true);
   const ingestMutation = useIngestDocumentMutation();
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
   const [docId, setDocId] = useState("");
   const [title, setTitle] = useState("");
@@ -42,6 +43,7 @@ export function DocumentsTab() {
           setTitle("");
           setText("");
           setCsvFile(null);
+          if (csvInputRef.current) csvInputRef.current.value = "";
         },
       },
     );
@@ -117,7 +119,7 @@ export function DocumentsTab() {
         )}
       </section>
 
-      <section className="knowledge-card" aria-label="Ingest or amend document">
+      {canManageDocuments && <section className="knowledge-card" aria-label="Ingest or amend document">
         <h2>Ingest / Amend Document (Admin)</h2>
         <p className="knowledge-muted">
           Ingesting a newer version of an existing Document ID automatically marks older versions as
@@ -179,7 +181,7 @@ export function DocumentsTab() {
           </label>
           <label>
             <span>Or index CSV data (UTF-8, up to 5 MB and 10,000 rows)</span>
-            <input type="file" accept=".csv,text/csv" onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)} />
+            <input ref={csvInputRef} type="file" accept=".csv,text/csv" onChange={(e) => setCsvFile(e.target.files?.[0] ?? null)} />
           </label>
           <label>
             <span>Document Text (numbered sections preserved)</span>
@@ -228,7 +230,7 @@ export function DocumentsTab() {
             </div>
           )}
         </form>
-      </section>
+      </section>}
     </div>
   );
 }

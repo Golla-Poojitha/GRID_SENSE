@@ -117,7 +117,7 @@ export function GroundedQaTab() {
             className="knowledge-btn-primary"
             disabled={question.trim().length < 3}
           >
-            Ask (SSE)
+            Ask
           </button>
         )}
       </form>

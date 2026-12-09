@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../../api/client";
+import { formatLabel, formatStatus } from "../../shared/format";
 import { formatIstDateTime } from "../forecast/format";
 import {
   usePipelineStatus,
@@ -193,7 +194,7 @@ export default function PlatformHealth() {
                     <td><code>{run.run_id}</code></td>
                     <td>
                       <span className={run.status === "succeeded" ? "platform-badge platform-badge-ok" : "platform-badge platform-badge-warn"}>
-                        {run.status}
+                        {formatStatus(run.status)}
                       </span>
                     </td>
                     <td>{formatIstDateTime(run.started)}</td>
@@ -231,7 +232,7 @@ export default function PlatformHealth() {
                 <tbody>
                   {models.data.models.map((item) => (
                     <tr key={item.name}>
-                      <td><strong>{item.name}</strong></td>
+                      <td><strong>{formatLabel(item.name)}</strong></td>
                       <td><code>{item.champion ?? "—"}</code></td>
                       <td><code>{item.challenger ?? "—"}</code></td>
                       <td>{item.metric !== null ? item.metric.toFixed(4) : "—"}</td>
@@ -267,10 +268,10 @@ export default function PlatformHealth() {
                 <tbody>
                   {drift.data.items.map((item) => (
                     <tr key={`${item.model}-${item.feature}`}>
-                      <td>{item.model}</td>
+                      <td>{formatLabel(item.model)}</td>
                       <td><code>{item.feature}</code></td>
                       <td>{item.psi.toFixed(4)}</td>
-                      <td><span className={driftBadgeClass(item.status)}>{item.status}</span></td>
+                      <td><span className={driftBadgeClass(item.status)}>{formatStatus(item.status)}</span></td>
                     </tr>
                   ))}
                 </tbody>

@@ -15,6 +15,22 @@ function outcomeLabel(outcome: FeedbackOutcome): string {
   return options.find((item) => item.outcome === outcome)?.label ?? outcome.replace(/_/g, " ");
 }
 
+function signedInInspector(): string {
+  try {
+    const token = window.sessionStorage.getItem("gridsense.access_token");
+    const payload = token?.split(".")[1];
+    if (!payload) return "";
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded: unknown = JSON.parse(window.atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    if (decoded && typeof decoded === "object" && "sub" in decoded && typeof decoded.sub === "string") {
+      return decoded.sub;
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
+
 export default function FeedbackButtons({
   meterId,
   feedbackHistory = [],
@@ -22,7 +38,7 @@ export default function FeedbackButtons({
   meterId: string;
   feedbackHistory?: FeedbackRecord[];
 }) {
-  const [inspector, setInspector] = useState("");
+  const [inspector, setInspector] = useState<string>(() => signedInInspector());
   const [notes, setNotes] = useState("");
   const [pendingOutcome, setPendingOutcome] = useState<FeedbackOutcome | null>(null);
   const mutation = useSubmitFeedback();

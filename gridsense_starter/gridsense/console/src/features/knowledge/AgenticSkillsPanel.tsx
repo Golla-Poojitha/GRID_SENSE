@@ -1,5 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiPost, apiUpload, type ApiError } from "../../api/client";
+import { formatIstDateTime, formatLabel, formatStatus } from "../../shared/format";
 import { fetchModelReport } from "./api";
 import type { AssistantSkill, ModelReport } from "./types";
 
@@ -39,11 +41,12 @@ function readable(value: unknown): string {
 function summarizeForecast(data: Record<string, unknown>): string {
   const items = records(data.items);
   const lines = [`Forecast summary · model ${readable(data.model_version)}`];
-  if (data.as_of) lines.push(`Data timestamp: ${readable(data.as_of)}`);
+  if (typeof data.as_of === "string" && data.as_of) lines.push(`Data timestamp: ${formatIstDateTime(data.as_of)}`);
   lines.push(data.is_stale ? "The forecast is marked stale." : "The forecast is current.");
   if (!items.length) lines.push("There are no forecast summary rows available.");
   for (const item of items) {
-    lines.push(`• ${readable(item.feeder_id)}: peak ${readable(item.peak_kw)} kW at ${readable(item.peak_ts)}; energy ${readable(item.energy_kwh)} kWh`);
+    const peakTime = typeof item.peak_ts === "string" ? formatIstDateTime(item.peak_ts) : readable(item.peak_ts);
+    lines.push(`• ${readable(item.feeder_id)}: peak ${readable(item.peak_kw)} kW at ${peakTime}; energy ${readable(item.energy_kwh)} kWh`);
   }
   return lines.join("\n");
 }
@@ -70,7 +73,10 @@ function summarizeReport(report: ModelReport): string {
     `Anomaly model: ${readable(report.anomalies.model_version ?? report.anomaly_model.model_version ?? report.anomaly_model.version)}`];
   if (forecast.length) {
     lines.push("Forecast highlights:");
-    for (const item of forecast) lines.push(`• ${readable(item.feeder_id)} peak ${readable(item.peak_kw)} kW at ${readable(item.peak_ts)}`);
+    for (const item of forecast) {
+      const peakTime = typeof item.peak_ts === "string" ? formatIstDateTime(item.peak_ts) : readable(item.peak_ts);
+      lines.push(`• ${readable(item.feeder_id)} peak ${readable(item.peak_kw)} kW at ${peakTime}`);
+    }
   } else lines.push("Forecast highlights: no summary rows returned.");
   if (anomalies.length) {
     lines.push("Highest ranked anomaly findings:");
@@ -78,6 +84,20 @@ function summarizeReport(report: ModelReport): string {
   } else lines.push("Anomalies: no ranked findings returned.");
   lines.push(report.caveat);
   return lines.join("\n");
+}
+
+function PlanSummary({ plan }: { plan: Record<string, unknown> }) {
+  const ticketText = typeof plan.ticket_text === "string" ? plan.ticket_text : null;
+  const crew = typeof plan.crew_recommendation === "string" ? plan.crew_recommendation : null;
+  const customerMsg = typeof plan.customer_message === "string" ? plan.customer_message : null;
+  const flags = Array.isArray(plan.flags) ? plan.flags.filter((f): f is string => typeof f === "string") : [];
+  if (!ticketText && !crew && !customerMsg && flags.length === 0) return null;
+  return <dl className="ops-plan-fields">
+    {ticketText && <><dt>Field ticket</dt><dd>{ticketText}</dd></>}
+    {crew && <><dt>Crew recommendation</dt><dd>{crew}</dd></>}
+    {customerMsg && <><dt>Customer message</dt><dd>{customerMsg}</dd></>}
+    {flags.length > 0 && <><dt>Review flags</dt><dd>{flags.join(", ")}</dd></>}
+  </dl>;
 }
 
 export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsChange, onSkillExchange, onOpenDocuments }: {
@@ -88,13 +108,16 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
   onSkillExchange: (skill: SkillId, userMessage: string, assistantMessage: string) => Promise<void>;
   onOpenDocuments: () => void;
 }) {
+  const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [datasetRun, setDatasetRun] = useState<DatasetRun | null>(null);
   const [triageText, setTriageText] = useState("");
   const [area, setArea] = useState("");
-  const [run, setRun] = useState<Run | null>(null);
+  const [triagedRun, setTriagedRun] = useState<Run | null>(null);
+  const [reviewRun, setReviewRun] = useState<Run | null>(null);
   const [pendingRuns, setPendingRuns] = useState<Run[]>([]);
-  const [confirmDecision, setConfirmDecision] = useState<"approve" | "reject" | null>(null);
+  const [confirmDecision, setConfirmDecision] = useState<{ target: "triage" | "review"; decision: "approve" | "reject" } | null>(null);
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -144,41 +167,56 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
       await onSkillExchange("csv_ingestion", `Upload ${file.name} to the training data pipeline`,
         `The dataset was accepted. Run ${result.run_id} is ${result.status}.${duplicate}${result.rows_in == null ? "" : ` Rows received: ${result.rows_in}.`}`);
       setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
+  }
+
+  function invalidateOperations() {
+    void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
+    void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
+    void queryClient.invalidateQueries({ queryKey: ["agent-tickets"] });
   }
 
   async function prepareTriage(event: FormEvent) {
     event.preventDefault(); if (!triageText.trim()) return;
-    setBusy(true); setError(""); setRun(null);
+    setBusy(true); setError(""); setTriagedRun(null);
     try {
       const me = await apiGet<SignedInUser>("/api/v1/auth/me");
       setUsername(me.username);
       const nextRun = await apiPost<Run>("/api/v1/triage", { text: triageText.trim(), area_text: area.trim() || null, channel: "assistant" });
-      setRun(nextRun);
-      await onSkillExchange("operations_triage", `Prepare triage for: ${triageText.trim()}`, `Triage run ${nextRun.run_id} is ${nextRun.status}.${nextRun.priority_score == null ? "" : ` Priority score: ${nextRun.priority_score.toFixed(2)}.`} Review the run before making a decision.`);
+      setTriagedRun(nextRun);
+      const submittedText = triageText.trim();
+      setTriageText("");
+      setArea("");
+      invalidateOperations();
+      await onSkillExchange("operations_triage", `Prepare triage for: ${submittedText}`, `Triage run ${nextRun.run_id} is ${formatStatus(nextRun.status)}.${nextRun.priority_score == null ? "" : ` Priority score: ${nextRun.priority_score.toFixed(2)}.`} Review the run before making a decision.`);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
 
-  async function decide(decision: "approve" | "reject") {
-    if (!run || !username) return;
+  async function decide(target: "triage" | "review", decision: "approve" | "reject") {
+    const activeRun = target === "triage" ? triagedRun : reviewRun;
+    if (!activeRun || !username) return;
     setBusy(true); setError("");
     try {
-      const nextRun = await apiPost<Run>(`/api/v1/runs/${encodeURIComponent(run.run_id)}/approve`, {
+      const nextRun = await apiPost<Run>(`/api/v1/runs/${encodeURIComponent(activeRun.run_id)}/approve`, {
         decision, approved_by: username, notes: "Reviewed in GridSense Agentic Assistant",
       });
-      setRun(nextRun);
+      if (target === "triage") setTriagedRun(nextRun);
+      else setReviewRun(nextRun);
+      setPendingRuns((current) => current.filter((item) => item.run_id !== activeRun.run_id));
+      invalidateOperations();
       const message = decision === "approve"
-        ? `Run ${run.run_id} was approved. ${nextRun.ticket_id ? `Ticket ${nextRun.ticket_id} was created.` : "The Agent service recorded the approval."}`
-        : `Run ${run.run_id} was rejected. The decision was recorded by the Agent service.`;
-      await onSkillExchange("operations_approve", `${decision === "approve" ? "Approve" : "Reject"} operations run ${run.run_id}`, message);
+        ? `Run ${activeRun.run_id} was approved. ${nextRun.ticket_id ? `Ticket ${nextRun.ticket_id} was created.` : "The Agent service recorded the approval."}`
+        : `Run ${activeRun.run_id} was rejected. The decision was recorded by the Agent service.`;
+      await onSkillExchange("operations_approve", `${decision === "approve" ? "Approve" : "Reject"} operations run ${activeRun.run_id}`, message);
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(false); }
   }
 
   return <section className="knowledge-card" aria-label="Agentic skills">
-    <div className="knowledge-card-header"><div><h2>Agentic skills · {role}</h2>
+    <div className="knowledge-card-header"><div><h2>Agentic skills · {formatLabel(role)}</h2>
       <p>Skills come from your account permissions. Each action calls a named GridSense API.</p></div></div>
     <div className="knowledge-citation-chips">
       {skills.map((skill) => <button type="button" key={skill.id}
@@ -216,7 +254,7 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
       <p>Upload a meter readings CSV to Bronze. The platform validates the filename, deduplicates content, and queues challenger training in Silver.</p>
       <form className="knowledge-ingest-form" onSubmit={(event) => void uploadDataset(event)}>
         <label>Meter readings CSV or gzip CSV
-          <input type="file" accept=".csv,.gz" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          <input ref={fileInputRef} type="file" accept=".csv,.gz" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
         </label>
         <button type="submit" className="knowledge-btn-primary" disabled={!file || busy}>{busy ? "Uploading…" : "Upload and train challenger"}</button>
       </form>
@@ -230,31 +268,31 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
         <label>Area (optional)<input value={area} maxLength={120} onChange={(event) => setArea(event.target.value)} /></label>
         <button type="submit" className="knowledge-btn-primary" disabled={busy || !triageText.trim()}>Prepare triage</button>
       </form>
-      {run && <div className="knowledge-confirm-box" role="status"><strong>Run {run.run_id}</strong> · {run.status}
-        {run.priority_score != null && <span> · priority {run.priority_score.toFixed(2)}</span>}
-        {run.status === "pending_approval" && skills.some((skill) => skill.id === "operations_approve") && (
-          confirmDecision ? (
+      {triagedRun && <div className="knowledge-confirm-box" role="status"><strong>Run {triagedRun.run_id}</strong> · {formatStatus(triagedRun.status)}
+        {triagedRun.priority_score != null && <span> · priority {triagedRun.priority_score.toFixed(2)}</span>}
+        {triagedRun.status === "pending_approval" && skills.some((skill) => skill.id === "operations_approve") && (
+          confirmDecision?.target === "triage" ? (
             <div className="knowledge-confirm-actions" role="alertdialog" aria-label="Confirm operations decision">
               <span>
-                {confirmDecision === "approve"
-                  ? `Confirm approving run ${run.run_id} and creating an operational ticket?`
-                  : `Confirm rejecting run ${run.run_id}?`}
+                {confirmDecision.decision === "approve"
+                  ? `Confirm approving run ${triagedRun.run_id} and creating an operational ticket?`
+                  : `Confirm rejecting run ${triagedRun.run_id}?`}
               </span>
               <button type="button" className="knowledge-btn-primary" disabled={busy}
-                onClick={() => { const d = confirmDecision; setConfirmDecision(null); void decide(d); }}>
-                {busy ? "Submitting…" : `Confirm ${confirmDecision}`}
+                onClick={() => { const d = confirmDecision.decision; setConfirmDecision(null); void decide("triage", d); }}>
+                {busy ? "Submitting…" : `Confirm ${confirmDecision.decision}`}
               </button>
               <button type="button" className="knowledge-btn-secondary" disabled={busy}
                 onClick={() => setConfirmDecision(null)}>Cancel</button>
             </div>
           ) : (
             <div className="knowledge-confirm-actions">
-              <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision("approve")}>Approve and create ticket</button>
-              <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision("reject")}>Reject run</button>
+              <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision({ target: "triage", decision: "approve" })}>Approve and create ticket</button>
+              <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision({ target: "triage", decision: "reject" })}>Reject run</button>
             </div>
           )
         )}
-        {run.ticket_id && <p>Created ticket {run.ticket_id}</p>}
+        {triagedRun.ticket_id && <p>Created ticket {triagedRun.ticket_id}</p>}
       </div>}
     </div>}
     {activeSkills.includes("operations_approve") && <div className="knowledge-skill-action">
@@ -266,28 +304,29 @@ export function AgenticSkillsPanel({ role, skills, activeSkills, onActiveSkillsC
             apiGet<{items: Run[]}>("/api/v1/runs?status=pending_approval"),
             apiGet<SignedInUser>("/api/v1/auth/me"),
           ]);
-          setPendingRuns(pending.items); setUsername(me.username); setRun(null);
+          setPendingRuns(pending.items); setUsername(me.username); setReviewRun(null);
         } catch (cause) { setError(errorMessage(cause)); }
         finally { setBusy(false); }
       }}>Load pending runs</button>
       {pendingRuns.map((item) => <button key={item.run_id} type="button" className="knowledge-citation-chip"
         disabled={busy} onClick={async () => {
           setBusy(true); setError("");
-          try { setRun(await apiGet<Run>(`/api/v1/runs/${encodeURIComponent(item.run_id)}`)); }
+          try { setReviewRun(await apiGet<Run>(`/api/v1/runs/${encodeURIComponent(item.run_id)}`)); }
           catch (cause) { setError(errorMessage(cause)); }
           finally { setBusy(false); }
-        }}>{item.run_id} · {item.status} · priority {item.priority_score ?? "unknown"}</button>)}
-      {run && <div className="knowledge-confirm-box">
-        <strong>Review run {run.run_id}</strong><p>Status: {run.status}</p>
-        {run.plan && <pre>{JSON.stringify(run.plan, null, 2)}</pre>}
-        {run.status === "pending_approval" && (confirmDecision ? <div className="knowledge-confirm-actions" role="alertdialog" aria-label="Confirm operations decision">
-          <span>{confirmDecision === "approve" ? `Confirm approving run ${run.run_id} and creating a ticket?` : `Confirm rejecting run ${run.run_id}?`}</span>
-          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => { const decision = confirmDecision; setConfirmDecision(null); void decide(decision); }}>Confirm {confirmDecision}</button>
+        }}>{item.run_id} · {formatStatus(item.status)} · priority {item.priority_score ?? "unknown"}</button>)}
+      {reviewRun && <div className="knowledge-confirm-box">
+        <strong>Review run {reviewRun.run_id}</strong><p>Status: {formatStatus(reviewRun.status)}</p>
+        {reviewRun.plan && <PlanSummary plan={reviewRun.plan} />}
+        {reviewRun.status === "pending_approval" && (confirmDecision?.target === "review" ? <div className="knowledge-confirm-actions" role="alertdialog" aria-label="Confirm operations decision">
+          <span>{confirmDecision.decision === "approve" ? `Confirm approving run ${reviewRun.run_id} and creating a ticket?` : `Confirm rejecting run ${reviewRun.run_id}?`}</span>
+          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => { const decision = confirmDecision.decision; setConfirmDecision(null); void decide("review", decision); }}>Confirm {confirmDecision.decision}</button>
           <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision(null)}>Cancel</button>
         </div> : <div className="knowledge-confirm-actions">
-          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision("approve")}>Approve and create ticket</button>
-          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision("reject")}>Reject run</button>
+          <button type="button" className="knowledge-btn-primary" disabled={busy} onClick={() => setConfirmDecision({ target: "review", decision: "approve" })}>Approve and create ticket</button>
+          <button type="button" className="knowledge-btn-secondary" disabled={busy} onClick={() => setConfirmDecision({ target: "review", decision: "reject" })}>Reject run</button>
         </div>)}
+        {reviewRun.ticket_id && <p>Created ticket {reviewRun.ticket_id}</p>}
       </div>}
     </div>}
     {error && <p className="knowledge-refusal-reason" role="alert">{error}</p>}

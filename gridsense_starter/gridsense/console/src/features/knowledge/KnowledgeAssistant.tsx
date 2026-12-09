@@ -19,7 +19,7 @@ const DEFAULT_ACTIVE_SKILLS = [
   "model_report",
 ];
 
-export default function KnowledgeAssistant() {
+export default function KnowledgeAssistant({ canManageDocuments = true }: { canManageDocuments?: boolean } = {}) {
   const [activeTab, setActiveTab] = useState<ActiveTab>("chat");
   const queryClient = useQueryClient();
   const skillsQuery = useQuery({ queryKey: ["knowledge", "skills"], queryFn: fetchSkills, retry: false });
@@ -81,7 +81,7 @@ export default function KnowledgeAssistant() {
       </div>
     </header>
 
-    {activeTab === "documents" ? <DocumentsTab /> : activeTab === "qa" ? <GroundedQaTab /> : <>
+    {activeTab === "documents" ? <DocumentsTab canManageDocuments={canManageDocuments} /> : activeTab === "qa" ? <GroundedQaTab /> : <>
       {skillsQuery.isLoading && <KnowledgeLoadingSkeleton label="Loading role permissions and Agentic skills…" />}
       {skillsQuery.error && <p className="knowledge-refusal-reason" role="alert">Could not load Agentic skills. Check your session and try again.</p>}
       {skillsQuery.data && <AgenticSkillsPanel role={skillsQuery.data.role} skills={skills}
