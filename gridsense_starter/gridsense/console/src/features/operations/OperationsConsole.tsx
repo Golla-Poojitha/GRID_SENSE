@@ -47,7 +47,7 @@ function InboxRow({
   onConfirmDelete: (runId: string) => void;
   onCancelDelete: () => void;
 }) {
-  const isApproved = item.run_status === "approved" && Boolean(item.run_id);
+  const hasTriage = Boolean(item.run_id);
   return <tr>
     <td><strong>{item.complaint_id}</strong></td>
     <td>{displayTime(item.received_ts)}</td>
@@ -56,7 +56,7 @@ function InboxRow({
     <td className="ops-complaint-text">{item.text}</td>
     <td><StatusBadge status={item.run_status} /></td>
     <td>
-      {isApproved && item.run_id ? (
+      {hasTriage && item.run_id ? (
         confirmingDelete ? (
           <div className="ops-decision-buttons" role="alertdialog" aria-label={`Confirm deleting triage ${item.run_id}`}>
             <button className="ops-button ops-button-danger" type="button" disabled={deleting}

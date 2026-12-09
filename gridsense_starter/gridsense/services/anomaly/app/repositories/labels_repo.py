@@ -56,6 +56,16 @@ class LabelsRepository:
             audit.to_parquet(audit_path, index=False)
         return inspection_id, "created"
 
+    def resolved_meter_ids(self) -> set[str]:
+        path = config.CLEAN_DIR / "feedback_labels.parquet"
+        if not path.exists():
+            return set()
+        rows = pd.read_parquet(path)
+        if rows.empty or "meter_id" not in rows.columns or "outcome" not in rows.columns:
+            return set()
+        resolved = rows[rows["outcome"].isin(["confirmed", "false_positive", "no_issue"])]
+        return {str(meter_id) for meter_id in resolved["meter_id"].dropna()}
+
     def list_feedback(self, meter_id: str) -> list[dict]:
         path = config.CLEAN_DIR / "feedback_labels.parquet"
         if not path.exists():

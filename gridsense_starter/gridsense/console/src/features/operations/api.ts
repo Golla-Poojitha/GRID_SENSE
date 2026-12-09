@@ -39,7 +39,20 @@ export function useTriage() {
   const queryClient = useQueryClient();
   return useMutation<Run, ApiError, { complaint_id?: string; text: string; consumer_ref?: string | null; area_text?: string | null; channel?: string | null }>({
     mutationFn: (body) => apiPost<Run>("/api/v1/triage", body),
-    onSuccess: () => {
+    onSuccess: (createdRun, variables) => {
+      if (variables.complaint_id) {
+        queryClient.setQueriesData<ComplaintList>({ queryKey: ["agent-complaints"] }, (current) => {
+          if (!current) return current;
+          return {
+            ...current,
+            items: current.items.map((item) =>
+              item.complaint_id === variables.complaint_id
+                ? { ...item, run_id: createdRun.run_id, run_status: createdRun.status }
+                : item,
+            ),
+          };
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
       void queryClient.invalidateQueries({ queryKey: ["agent-tickets"] });
@@ -77,6 +90,15 @@ export function useDeleteRun() {
   return useMutation<{ run_id: string; deleted: boolean }, ApiError, string>({
     mutationFn: (runId) => apiDelete<{ run_id: string; deleted: boolean }>(`/api/v1/runs/${encodeURIComponent(runId)}`),
     onSuccess: (_result, runId) => {
+      queryClient.setQueriesData<ComplaintList>({ queryKey: ["agent-complaints"] }, (current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          items: current.items.map((item) =>
+            item.run_id === runId ? { ...item, run_id: null, run_status: null } : item,
+          ),
+        };
+      });
       queryClient.removeQueries({ queryKey: ["agent-run", runId] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
       void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });

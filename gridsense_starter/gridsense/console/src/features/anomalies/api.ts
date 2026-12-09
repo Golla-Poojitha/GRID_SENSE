@@ -29,6 +29,17 @@ export function useSubmitFeedback() {
     mutationFn: ({ meterId, body }: { meterId: string; body: FeedbackIn }) =>
       apiPost<Feedback>(`/api/v1/anomalies/${encodeURIComponent(meterId)}/feedback`, body),
     onSuccess: (_feedback, variables) => {
+      if (variables.body.outcome !== "access_denied") {
+        queryClient.setQueriesData<AnomalyList>({ queryKey: ["anomalies"] }, (current) => {
+          if (!current) return current;
+          return {
+            ...current,
+            items: current.items.map((item) =>
+              item.meter_id === variables.meterId ? { ...item, flagged: false } : item,
+            ),
+          };
+        });
+      }
       void queryClient.invalidateQueries({ queryKey: ["anomalies"] });
       void queryClient.invalidateQueries({ queryKey: ["anomaly-detail", variables.meterId] });
     },

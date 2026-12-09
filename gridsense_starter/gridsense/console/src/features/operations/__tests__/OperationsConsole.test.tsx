@@ -285,4 +285,46 @@ describe("Operations console", () => {
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm approve" }));
     await waitFor(() => expect(posted).toEqual({ decision: "approve", approved_by: "admin-1" }));
   });
+
+  it("replaces Triage with Delete immediately after creating a triage and restores Triage on delete", async () => {
+    const token = jwtFor("operator-7");
+    window.sessionStorage.setItem("gridsense.access_token", token);
+    setApiToken(token);
+    let triaged = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/triage") && init?.method === "POST") {
+        triaged = true;
+        return response(pendingRun, 202);
+      }
+      if (url.endsWith("/api/v1/runs/RUN-1") && init?.method === "DELETE") {
+        triaged = false;
+        return response({ run_id: "RUN-1", deleted: true });
+      }
+      if (url.includes("/api/v1/complaints")) {
+        return response({
+          items: [{ ...complaint.items[0], run_id: triaged ? "RUN-1" : null, run_status: triaged ? "pending_approval" : null }],
+          total: 1,
+        });
+      }
+      if (url.endsWith("/api/v1/runs/RUN-1")) return response(detail);
+      if (url.includes("/api/v1/runs")) return response({ items: triaged ? [pendingRun] : [] });
+      if (url.includes("/api/v1/tickets")) return response({ items: [] });
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderConsole();
+    const triageButton = await screen.findByRole("button", { name: "Triage" });
+    await userEvent.click(triageButton);
+
+    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    expect(deleteButton).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Triage" })).not.toBeInTheDocument();
+
+    await userEvent.click(deleteButton);
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u).endsWith("/api/v1/runs/RUN-1") && init?.method === "DELETE")).toBe(true));
+    expect(await screen.findByRole("button", { name: "Triage" })).toBeInTheDocument();
+  });
 });

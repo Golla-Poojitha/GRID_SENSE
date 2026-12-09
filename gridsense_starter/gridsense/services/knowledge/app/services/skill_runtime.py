@@ -152,7 +152,7 @@ def _triage_skill(request: Request, query: str, user: dict[str, Any], workflow: 
         issue_check = re.sub(r"\b(?:at|in|near)\s+" + re.escape(area) + r"\b", " ", issue_check, flags=re.I)
     issue_check = re.sub(r"\b(?:prepare|start|create|open|submit|begin|raise|log|file|make|operations?|triage|ticket|please|for|about)\b", " ", issue_check, flags=re.I)
     issue_words = re.findall(r"[A-Za-z]{2,}", issue_check)
-    has_issue = len(issue_words) >= 2 and bool(_OPERATIONAL_ISSUE_SIGNAL.search(issue_check))
+    has_issue = len(issue_words) >= 1 and bool(_OPERATIONAL_ISSUE_SIGNAL.search(issue_check))
     missing: list[str] = []
     if not has_issue:
         missing.append("what happened (a clear, observable electricity or equipment issue, without guessing its cause)")

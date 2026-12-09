@@ -75,6 +75,15 @@ export default function UserRoleAdmin({
   const [error, setError] = useState("");
 
   const permissionsForBase = useMemo(() => BASE_PERMISSIONS[baseRole] ?? [], [baseRole]);
+  const usersByRole = useMemo(() => {
+    const grouped = new Map<string, ManagedUser[]>();
+    for (const account of users.data?.users ?? []) {
+      const list = grouped.get(account.role_name) ?? [];
+      list.push(account);
+      grouped.set(account.role_name, list);
+    }
+    return grouped;
+  }, [users.data?.users]);
   const refresh = async () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["platform-roles"] }),
     queryClient.invalidateQueries({ queryKey: ["platform-users"] }),
@@ -216,34 +225,49 @@ export default function UserRoleAdmin({
       <div>
         <h2>Roles</h2>
         {roles.isLoading ? <p>Loading roles…</p> : roles.isError ? <p role="alert">Could not load roles.</p> :
-          <ul>{roles.data?.roles.map((role) => <li key={role.name}>
-            <strong>{formatRoleLabel(role.name)}</strong> <span>({formatRoleLabel(role.base_role)})</span>
-            <small>{role.permissions.length ? role.permissions.map(formatPermissionLabel).join(", ") : "No service permissions"}</small>
-            {!role.is_builtin && (
-              confirmDeleteRole === role.name ? (
-                <div role="alertdialog" aria-label={`Confirm deleting role ${role.name}`}>
-                  <small>Delete role {formatRoleLabel(role.name)}? </small>
-                  <button type="button" disabled={deleteRole.isPending} onClick={() => deleteRole.mutate(role.name)}>
-                    {deleteRole.isPending ? "Deleting…" : "Confirm delete"}
-                  </button>{" "}
-                  <button type="button" disabled={deleteRole.isPending} onClick={() => setConfirmDeleteRole(null)}>Cancel</button>
-                </div>
-              ) : (
-                <div>
-                  <button type="button" className="quiet-button" disabled={deleteRole.isPending} onClick={() => setConfirmDeleteRole(role.name)}>
-                    Delete role
-                  </button>
-                </div>
-              )
-            )}
-          </li>)}</ul>}
+          <ul>{roles.data?.roles.map((role) => {
+            const assignedUsers = usersByRole.get(role.name) ?? [];
+            return <li key={role.name} className="identity-role-card">
+              <div className="identity-role-header">
+                <strong>{formatRoleLabel(role.name)}</strong>
+                <span>Base: {formatRoleLabel(role.base_role)}{role.is_builtin ? "" : " · Custom"}</span>
+              </div>
+              <div className="identity-chip-list">
+                {role.permissions.length
+                  ? role.permissions.map((perm) => <small key={perm} className="identity-chip">{formatPermissionLabel(perm)}</small>)
+                  : <small>No service permissions</small>}
+              </div>
+              <small className="identity-role-users">
+                Users: {assignedUsers.length
+                  ? assignedUsers.map((account) => `${account.username} (${account.is_active ? "Active" : "Disabled"})`).join(", ")
+                  : "None assigned"}
+              </small>
+              {!role.is_builtin && (
+                confirmDeleteRole === role.name ? (
+                  <div className="identity-role-actions" role="alertdialog" aria-label={`Confirm deleting role ${role.name}`}>
+                    <small>Delete role {formatRoleLabel(role.name)}?</small>
+                    <button type="button" disabled={deleteRole.isPending} onClick={() => deleteRole.mutate(role.name)}>
+                      {deleteRole.isPending ? "Deleting…" : "Confirm delete"}
+                    </button>
+                    <button type="button" disabled={deleteRole.isPending} onClick={() => setConfirmDeleteRole(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <div className="identity-role-actions">
+                    <button type="button" className="quiet-button" disabled={deleteRole.isPending} onClick={() => setConfirmDeleteRole(role.name)}>
+                      Delete role
+                    </button>
+                  </div>
+                )
+              )}
+            </li>;
+          })}</ul>}
       </div>
       <div>
         <h2>Users</h2>
         {users.isLoading ? <p>Loading users…</p> : users.isError ? <p role="alert">Could not load users.</p> :
           <ul>{users.data?.users.map((account) => <li key={account.username}>
-            <strong>{account.username}</strong> <span>{formatRoleLabel(account.role_name)}</span>
-            <small>{account.is_active ? "Active" : "Disabled"} · {formatRoleLabel(account.role)}</small>
+            <strong>{account.username}</strong> <span>Role: {formatRoleLabel(account.role_name)}</span>
+            <small>{account.is_active ? "Active" : "Disabled"} · Base: {formatRoleLabel(account.role)}</small>
           </li>)}</ul>}
       </div>
     </section>

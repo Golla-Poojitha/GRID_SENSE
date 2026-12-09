@@ -11,8 +11,10 @@ class AnomalyService:
         if since and pd.Timestamp(df.scored_at.max()).date() < since: return {"items": [], "model_version": version}
         if feeder_id: df = df[df.feeder_id == feeder_id]
         items = df.sort_values("rank").head(top_k).to_dict("records")
+        resolved = LabelsRepository().resolved_meter_ids()
         for item in items:
             if isinstance(item.get("reasons"), str): item["reasons"] = [item["reasons"]]
+            if item.get("meter_id") in resolved: item["flagged"] = False
         return {"items": items, "model_version": version}
     def detail(self, meter_id):
         if not ScoresRepository().meter_exists(meter_id): return None
