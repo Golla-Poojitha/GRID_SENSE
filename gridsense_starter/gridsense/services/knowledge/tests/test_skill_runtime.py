@@ -154,10 +154,46 @@ def test_triage_review_yes_then_approve_requires_run_specific_confirmation(monke
     result, _ = skill_runtime.execute_active_skills(request=object(), query="yes",
         active=["operations_approve"], user=user, workflow=workflow)
     assert result["operations_approve"]["run"]["ticket_id"] == "TKT-1"
+    assert result["operations_approve"]["ticket_id"] == "TKT-1"
+    assert "TKT-1" in result["operations_approve"]["message"]
     assert calls[-1] == ("POST", "/api/v1/runs/RUN-012345abcdef/approve", {
         "decision": "approve", "approved_by": "admin-1", "notes": "Confirmed in Agentic Assistant after run review",
     })
     assert workflow == {}
+
+
+def test_triage_handles_natural_ticket_request_noisy_area_and_feeder_id(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _request: {"available": True, "citations": []})
+    monkeypatch.setattr(
+        skill_runtime,
+        "_gateway_call",
+        lambda _req, method, path, body=None: calls.append((method, path, body))
+        or {"run_id": "RUN-abcdef012345", "status": "pending_approval"},
+    )
+    user = {"sub": "op-1", "permissions": ["operations:use", "operations:approve"]}
+
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="Create a ticket for sparking pole at Harbour Road since morning",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert results["operations_triage"]["run"]["status"] == "pending_approval"
+    assert calls[0][2]["area_text"] == "Harbour Road"
+    assert "Harbour Road" in calls[0][2]["text"]
+
+    calls.clear()
+    results, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="Please triage power outage on feeder 3",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert results["operations_triage"]["run"]["status"] == "pending_approval"
+    assert calls[0][2]["area_text"] == "F03"
 
 
 def test_chat_output_redacts_api_keys_and_secret_assignments() -> None:
@@ -179,3 +215,58 @@ def test_chat_turns_operations_tool_markup_into_plain_language_without_claiming_
     assert "<operations_triage>" not in response
     assert '"meter_id"' not in response
     assert "nothing was submitted" in response
+
+
+def test_triage_clarification_and_escalation_include_format_guide(monkeypatch) -> None:
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _req: {"available": True, "citations": []})
+    user = {"sub": "operator-1", "role": "operator", "permissions": ["operations:use", "operations:approve"]}
+
+    missing_res, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="create a triage",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert missing_res["operations_triage"]["state"] == "needs_clarification"
+    assert "Issue / symptom:" in missing_res["operations_triage"]["question"]
+    assert "Location / ID:" in missing_res["operations_triage"]["question"]
+    assert "Example:" in missing_res["operations_triage"]["question"]
+
+    def fake_gateway(_req, method, path, body=None):
+        if method == "POST" and path == "/api/v1/triage":
+            return {"run_id": "RUN-1234567890ab", "status": "escalated", "escalation_reason": "complaint is unclear - a human must read it"}
+        raise AssertionError(f"Unexpected gateway call: {method} {path}")
+
+    monkeypatch.setattr(skill_runtime, "_gateway_call", fake_gateway)
+    esc_res, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="create a triage for meter M000105 damaged",
+        active=["operations_triage"],
+        user=user,
+        workflow={},
+    )
+    assert esc_res["operations_triage"]["state"] == "escalated_needs_clarification"
+    assert "Issue / symptom:" in esc_res["operations_triage"]["question"]
+    assert "Location / ID:" in esc_res["operations_triage"]["question"]
+
+
+def test_approval_skill_accepts_escalated_run(monkeypatch) -> None:
+    monkeypatch.setattr(skill_runtime, "_operation_runbook", lambda _req: {"available": True, "citations": []})
+    user = {"sub": "admin-1", "role": "admin", "permissions": ["operations:use", "operations:approve"]}
+
+    def fake_gateway(_req, method, path, body=None):
+        if method == "GET" and path == "/api/v1/runs/RUN-1234567890AB":
+            return {"run_id": "RUN-1234567890AB", "status": "escalated"}
+        raise AssertionError(f"Unexpected gateway call: {method} {path}")
+
+    monkeypatch.setattr(skill_runtime, "_gateway_call", fake_gateway)
+    res, _ = skill_runtime.execute_active_skills(
+        request=object(),
+        query="approve RUN-1234567890ab",
+        active=["operations_approve"],
+        user=user,
+        workflow={},
+    )
+    assert res["operations_approve"]["state"] == "confirm_decision"
+    assert res["operations_approve"]["decision"] == "approve"
