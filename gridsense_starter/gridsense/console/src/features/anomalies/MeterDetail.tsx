@@ -64,6 +64,6 @@ export default function MeterDetail({ meterId }: { meterId: string | null }) {
           <td>{name === "mean_kwh" && typeof value === "number" ? formatKwh(value) : formatFeature(value)}</td></tr>)}
       </tbody></table></div>
     </section>
-    <FeedbackButtons key={detail.meter_id} meterId={detail.meter_id} />
+    <FeedbackButtons key={detail.meter_id} meterId={detail.meter_id} feedbackHistory={detail.feedback_history ?? []} />
   </aside>;
 }

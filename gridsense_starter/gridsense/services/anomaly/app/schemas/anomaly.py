@@ -24,6 +24,14 @@ class AnomalyList(BaseModel):
     items: list[Anomaly]
     model_version: str
 
+class FeedbackRecord(BaseModel):
+    inspection_id: str
+    outcome: Literal["confirmed", "false_positive", "no_issue", "access_denied"]
+    inspector: str
+    inspected_on: date
+    notes: str | None = None
+    created_at: datetime | None = None
+
 class AnomalyDetail(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"meter_id":"M000123","feeder_id":"F01","category":"residential","history_kwh":[1.2],"peer_band_kwh":[1.5],"features":{"load_factor":0.42,"coverage":0.96},"history_ts":["2024-08-31"],"peer_band_low_kwh":[0.8],"peer_band_high_kwh":[2.1],"score":0.91,"rank":1,"reasons":["Unusually low use"],"model_version":"anomaly-v0.1"}]})
     meter_id: str
@@ -39,6 +47,7 @@ class AnomalyDetail(BaseModel):
     rank: int
     reasons: list[str]
     model_version: str
+    feedback_history: list[FeedbackRecord] = Field(default_factory=list)
 
 class FeedbackIn(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"outcome": "confirmed", "inspector": "A Person", "notes": "Seal needs inspection"}]})

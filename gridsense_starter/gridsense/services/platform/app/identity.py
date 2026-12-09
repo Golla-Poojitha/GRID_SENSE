@@ -92,6 +92,37 @@ def create_role(name: str, base_role: str, permissions: list[str]) -> dict[str, 
     return {"name": name, "base_role": base_role, "permissions": sorted(permissions), "is_builtin": False}
 
 
+def delete_role(name: str) -> dict[str, Any]:
+    if not ROLE_NAME.fullmatch(name):
+        raise HTTPException(status_code=422, detail={"code": "invalid_role_name", "message": "Invalid role name"})
+    try:
+        with _connection() as connection:
+            role = connection.execute(
+                "SELECT is_builtin FROM platform.roles WHERE name = %s",
+                (name,),
+            ).fetchone()
+            if role is None:
+                raise HTTPException(status_code=404, detail={"code": "role_not_found", "message": "Role was not found"})
+            if role[0]:
+                raise HTTPException(status_code=409, detail={"code": "builtin_role_protected", "message": "Default system roles cannot be deleted"})
+            assigned = connection.execute(
+                "SELECT count(*) FROM platform.users WHERE role_name = %s",
+                (name,),
+            ).fetchone()
+            if assigned and assigned[0] > 0:
+                raise HTTPException(
+                    status_code=409,
+                    detail={"code": "role_in_use", "message": "This role is still assigned to one or more users"},
+                )
+            connection.execute("DELETE FROM platform.roles WHERE name = %s AND NOT is_builtin", (name,))
+    except ForeignKeyViolation as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "role_in_use", "message": "This role is still assigned to one or more users"},
+        ) from exc
+    return {"name": name, "deleted": True}
+
+
 def list_roles() -> list[dict[str, Any]]:
     with _connection() as connection:
         rows = connection.execute(

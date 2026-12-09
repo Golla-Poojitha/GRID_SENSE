@@ -45,6 +45,8 @@ describe("KnowledgeAssistant", () => {
     expect(screen.getByRole("heading", { name: /Knowledge & Agentic/i })).toBeInTheDocument();
     expect(await screen.findByRole("tab", { name: /Document corpus/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Agentic chat/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Knowledge Q&A · read only/i })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Document Corpus · read only/i })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("sends a chat message and renders the assistant reply", async () => {

@@ -68,3 +68,17 @@ def test_auth_me_verify_and_error_envelopes(client) -> None:
     r_422 = client.post("/api/v1/auth/login", json={"username": ""})
     assert r_422.status_code == 422
     assert r_422.json()["code"] == "validation_error"
+
+
+def test_delete_role_requires_permission_and_deletes_custom_role(client, monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main as platform_main
+
+    op_headers = {"Authorization": f"Bearer {_make_token(role='operator', sub='op-1')}"}
+    r_forbid = client.delete("/api/v1/platform/roles/forecast_reader", headers=op_headers)
+    assert r_forbid.status_code == 403
+
+    monkeypatch.setattr(platform_main, "delete_role", lambda name: {"name": name, "deleted": True})
+    admin_headers = {"Authorization": f"Bearer {_make_token(role='admin', sub='admin-1')}"}
+    r_del = client.delete("/api/v1/platform/roles/forecast_reader", headers=admin_headers)
+    assert r_del.status_code == 200
+    assert r_del.json() == {"name": "forecast_reader", "deleted": True}

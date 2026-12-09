@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useSubmitFeedback } from "./api";
+import { formatDate, formatTime } from "./format";
 import { ApiState } from "./StateViews";
-import type { FeedbackIn, FeedbackOutcome } from "./types";
+import type { FeedbackIn, FeedbackOutcome, FeedbackRecord } from "./types";
 
 const options: Array<{ outcome: FeedbackOutcome; label: string }> = [
   { outcome: "confirmed", label: "Confirmed" },
@@ -10,7 +11,17 @@ const options: Array<{ outcome: FeedbackOutcome; label: string }> = [
   { outcome: "access_denied", label: "Access denied" },
 ];
 
-export default function FeedbackButtons({ meterId }: { meterId: string }) {
+function outcomeLabel(outcome: FeedbackOutcome): string {
+  return options.find((item) => item.outcome === outcome)?.label ?? outcome.replace(/_/g, " ");
+}
+
+export default function FeedbackButtons({
+  meterId,
+  feedbackHistory = [],
+}: {
+  meterId: string;
+  feedbackHistory?: FeedbackRecord[];
+}) {
   const [inspector, setInspector] = useState("");
   const [notes, setNotes] = useState("");
   const [pendingOutcome, setPendingOutcome] = useState<FeedbackOutcome | null>(null);
@@ -20,7 +31,12 @@ export default function FeedbackButtons({ meterId }: { meterId: string }) {
     if (!pendingOutcome || !inspector.trim()) return;
     const body: FeedbackIn = { outcome: pendingOutcome, inspector: inspector.trim() };
     if (notes.trim()) body.notes = notes.trim();
-    mutation.mutate({ meterId, body }, { onSuccess: () => setPendingOutcome(null) });
+    mutation.mutate({ meterId, body }, {
+      onSuccess: () => {
+        setPendingOutcome(null);
+        setNotes("");
+      },
+    });
   }
 
   return <section className="feedback-section" aria-labelledby="feedback-title">
@@ -47,5 +63,15 @@ export default function FeedbackButtons({ meterId }: { meterId: string }) {
       {mutation.data.status === "already_recorded" ? "Already recorded" : `Saved (${mutation.data.inspection_id})`}
     </p>}
     {mutation.isError && <ApiState error={mutation.error} />}
+    {feedbackHistory.length > 0 && <div className="feedback-history" aria-label="Recorded inspection feedback">
+      <h4>Recorded feedback</h4>
+      <ul>
+        {feedbackHistory.map((entry) => <li key={entry.inspection_id}>
+          <strong>{outcomeLabel(entry.outcome)}</strong> · {entry.inspector} ·{" "}
+          <span>{entry.created_at ? formatTime(entry.created_at) : formatDate(entry.inspected_on)}</span>
+          {entry.notes && <p>{entry.notes}</p>}
+        </li>)}
+      </ul>
+    </div>}
   </section>;
 }

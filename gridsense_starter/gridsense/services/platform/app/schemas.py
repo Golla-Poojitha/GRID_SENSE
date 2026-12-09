@@ -66,6 +66,11 @@ class RoleListResponse(BaseModel):
     available_permissions: list[str]
 
 
+class RoleDeleteResponse(BaseModel):
+    name: str
+    deleted: bool
+
+
 class PipelineRun(BaseModel):
     run_id: str
     status: str

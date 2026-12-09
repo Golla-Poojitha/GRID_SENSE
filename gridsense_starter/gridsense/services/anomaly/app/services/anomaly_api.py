@@ -32,9 +32,11 @@ class AnomalyService:
             reasons = [str(r) for r in raw_reasons]
         else:
             reasons = []
+        feedback_history = LabelsRepository().list_feedback(meter_id)
         return {"meter_id":meter_id,"feeder_id":meter.feeder_id,"category":meter.category,"history_kwh":history,
             "peer_band_kwh":peers,"features":fmap,"history_ts":dates,"peer_band_low_kwh":low,
-            "peer_band_high_kwh":high,"score":float(score.score),"rank":int(score["rank"]),"reasons":reasons,"model_version":score.model_version}
+            "peer_band_high_kwh":high,"score":float(score.score),"rank":int(score["rank"]),"reasons":reasons,"model_version":score.model_version,
+            "feedback_history":feedback_history}
     def feedback(self, meter_id, body, request_id, key, actor):
         if not ScoresRepository().meter_exists(meter_id): return None
         return LabelsRepository().save_feedback(meter_id, body, request_id, key, actor)

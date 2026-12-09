@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useBriefing, useComplaints, useRuns, useTickets, useTriage } from "./api";
+import { useBriefing, useComplaints, useDeleteRun, useRuns, useTickets, useTriage } from "./api";
 import RunViewer from "./RunViewer";
 import { EmptyState, ErrorState, LoadingState } from "./StateViews";
 import type { ComplaintItem, Run, RunStatus } from "./types";
@@ -26,7 +26,26 @@ function displayTime(value: string | null): string {
   }).format(date);
 }
 
-function InboxRow({ item, busy, onTriage }: { item: ComplaintItem; busy: boolean; onTriage: (item: ComplaintItem) => void }) {
+function InboxRow({
+  item,
+  busy,
+  deleting,
+  confirmingDelete,
+  onTriage,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
+}: {
+  item: ComplaintItem;
+  busy: boolean;
+  deleting: boolean;
+  confirmingDelete: boolean;
+  onTriage: (item: ComplaintItem) => void;
+  onRequestDelete: (runId: string) => void;
+  onConfirmDelete: (runId: string) => void;
+  onCancelDelete: () => void;
+}) {
+  const isApproved = item.run_status === "approved" && Boolean(item.run_id);
   return <tr>
     <td><strong>{item.complaint_id}</strong></td>
     <td>{displayTime(item.received_ts)}</td>
@@ -34,15 +53,33 @@ function InboxRow({ item, busy, onTriage }: { item: ComplaintItem; busy: boolean
     <td>{item.area_text ?? "—"}</td>
     <td className="ops-complaint-text">{item.text}</td>
     <td><StatusBadge status={item.run_status} /></td>
-    <td><button className="ops-button ops-button-primary" type="button" disabled={busy}
-      onClick={() => onTriage(item)}>{busy ? "Starting…" : "Triage"}</button></td>
+    <td>
+      {isApproved && item.run_id ? (
+        confirmingDelete ? (
+          <div className="ops-decision-buttons" role="alertdialog" aria-label={`Confirm deleting triage ${item.run_id}`}>
+            <button className="ops-button ops-button-danger" type="button" disabled={deleting}
+              onClick={() => onConfirmDelete(item.run_id!)}>{deleting ? "Deleting…" : "Confirm"}</button>
+            <button className="ops-button ops-button-subtle" type="button" disabled={deleting}
+              onClick={onCancelDelete}>Cancel</button>
+          </div>
+        ) : (
+          <button className="ops-button ops-button-danger" type="button" disabled={deleting}
+            onClick={() => onRequestDelete(item.run_id!)}>Delete</button>
+        )
+      ) : (
+        <button className="ops-button ops-button-primary" type="button" disabled={busy}
+          onClick={() => onTriage(item)}>{busy ? "Starting…" : "Triage"}</button>
+      )}
+    </td>
   </tr>;
 }
 
-function ComplaintInbox({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
+function ComplaintInbox({ onOpenRun, onRunDeleted }: { onOpenRun: (runId: string) => void; onRunDeleted: (runId: string) => void }) {
   const [offset, setOffset] = useState(0);
   const query = useComplaints(PAGE_SIZE, offset);
   const triage = useTriage();
+  const deleteRun = useDeleteRun();
+  const [confirmDeleteRunId, setConfirmDeleteRunId] = useState<string | null>(null);
   const [newText, setNewText] = useState("");
   const [consumerRef, setConsumerRef] = useState("");
   const [areaText, setAreaText] = useState("");
@@ -51,6 +88,15 @@ function ComplaintInbox({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
   function startTriage(item: ComplaintItem) {
     triage.mutate({ complaint_id: item.complaint_id, text: item.text, consumer_ref: item.consumer_ref,
       area_text: item.area_text, channel: item.channel }, { onSuccess: (run) => onOpenRun(run.run_id) });
+  }
+
+  function confirmDelete(runId: string) {
+    deleteRun.mutate(runId, {
+      onSuccess: () => {
+        setConfirmDeleteRunId(null);
+        onRunDeleted(runId);
+      },
+    });
   }
 
   function submitNew(event: FormEvent<HTMLFormElement>) {
@@ -74,7 +120,13 @@ function ComplaintInbox({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
       <div className="ops-table-scroll"><table className="ops-table"><thead><tr>
         <th>Complaint</th><th>Received</th><th>Channel</th><th>Area</th><th>Text</th><th>Run status</th><th>Action</th>
       </tr></thead><tbody>{query.data.items.map((item) => <InboxRow key={item.complaint_id} item={item}
-        busy={triage.isPending} onTriage={startTriage} />)}</tbody></table></div>
+        busy={triage.isPending}
+        deleting={deleteRun.isPending}
+        confirmingDelete={Boolean(item.run_id && confirmDeleteRunId === item.run_id)}
+        onTriage={startTriage}
+        onRequestDelete={setConfirmDeleteRunId}
+        onConfirmDelete={confirmDelete}
+        onCancelDelete={() => setConfirmDeleteRunId(null)} />)}</tbody></table></div>
       <div className="ops-pagination"><button className="ops-button ops-button-subtle" type="button" disabled={offset === 0}
         onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>Previous</button>
         <span>Showing {offset + 1}–{Math.min(offset + query.data.items.length, query.data.total)} of {query.data.total}</span>
@@ -82,6 +134,7 @@ function ComplaintInbox({ onOpenRun }: { onOpenRun: (runId: string) => void }) {
           onClick={() => setOffset(offset + PAGE_SIZE)}>Next</button></div>
     </>}
     {triage.isError && <ErrorState error={triage.error} />}
+    {deleteRun.isError && <ErrorState error={deleteRun.error} />}
     <details className="ops-new-complaint"><summary>New complaint</summary>
       <form onSubmit={submitNew} className="ops-form">
         <label>Complaint text <textarea required minLength={1} maxLength={2000} rows={3} value={newText}
@@ -172,7 +225,7 @@ export default function OperationsConsole() {
       <p>Review complaint triage, evidence, and draft plans before approving work.</p></div></header>
     <BriefingPanel />
     <div className="ops-workspace">
-      <div className="ops-left-column"><ComplaintInbox onOpenRun={setSelectedRunId} />
+      <div className="ops-left-column"><ComplaintInbox onOpenRun={setSelectedRunId} onRunDeleted={(runId) => setSelectedRunId((current) => (current === runId ? null : current))} />
         <RunsList selectedRunId={selectedRunId} status={runStatus} onStatusChange={setRunStatus} onSelect={setSelectedRunId} />
         <TicketsList onOpenRun={setSelectedRunId} /></div>
       <RunViewer runId={selectedRunId} onDeleted={() => setSelectedRunId(null)} onDecisionSuccess={() => setRunStatus("all")} />

@@ -132,7 +132,7 @@ export default function App() {
           {canUseOperations && <NavLink to="/operations">Operations</NavLink>}
           {canUseAgentic && <NavLink to="/knowledge">Knowledge &amp; Agentic</NavLink>}
           <NavLink to="/platform">Platform Health</NavLink>
-          {canManageUsers && <NavLink to="/admin/users">Users &amp; roles</NavLink>}
+          {user && <NavLink to="/admin/users">{canManageUsers ? "Users & roles" : "My role"}</NavLink>}
           {canManageRawData && <NavLink to="/admin/data">Data &amp; models</NavLink>}
         </nav>
         <LoginControls />
@@ -145,7 +145,7 @@ export default function App() {
           <Route path="/operations" element={canUseOperations ? <OperationsConsole /> : <Navigate to="/overview" replace />} />
           <Route path="/knowledge" element={canUseAgentic ? <KnowledgeAssistant /> : <Navigate to="/overview" replace />} />
           <Route path="/platform" element={<PlatformHealth />} />
-          <Route path="/admin/users" element={canManageUsers ? <UserRoleAdmin /> : <Navigate to="/overview" replace />} />
+          <Route path="/admin/users" element={user ? <UserRoleAdmin currentUser={user} canManageUsers={Boolean(canManageUsers)} /> : <Navigate to="/overview" replace />} />
           <Route path="/admin/data" element={canManageRawData ? <PlatformDataAdmin /> : <Navigate to="/overview" replace />} />
           <Route path="*" element={<Navigate to="/overview" replace />} />
         </Routes>

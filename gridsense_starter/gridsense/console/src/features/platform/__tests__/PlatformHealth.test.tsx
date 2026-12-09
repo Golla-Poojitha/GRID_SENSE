@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PlatformHealth from "../PlatformHealth";
 
 function json(payload: unknown, status = 200): Response {
@@ -20,6 +20,10 @@ function renderPanel() {
 }
 
 describe("PlatformHealth panel", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
   beforeEach(() => {
     vi.restoreAllMocks();
   });
@@ -79,5 +83,35 @@ describe("PlatformHealth panel", () => {
     expect(await screen.findByText(/Degraded mode:/i)).toBeInTheDocument();
     expect(await screen.findAllByText(/admin role required/i)).not.toHaveLength(0);
     expect(screen.getAllByText("req-403-xyz")).not.toHaveLength(0);
+  });
+
+  it("refetches all platform queries and updates the UI when Refresh is clicked", async () => {
+    let runCount = 1;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/ready")) return json({ status: "ready", database: "available" });
+      if (url.endsWith("/api/v1/platform/pipeline-status")) {
+        return json({
+          runs: Array.from({ length: runCount }, (_, index) => ({
+            run_id: `silver-run-${index + 1}`,
+            status: "succeeded",
+            started: "2024-09-30T18:30:00Z",
+            rows_in: 1000,
+            rows_quarantined: 10,
+          })),
+        });
+      }
+      if (url.endsWith("/api/v1/platform/models")) return json({ models: [] });
+      if (url.endsWith("/api/v1/platform/drift")) return json({ items: [] });
+      return json({});
+    }));
+
+    const { default: userEvent } = await import("@testing-library/user-event");
+    renderPanel();
+    expect(await screen.findByText("silver-run-1")).toBeInTheDocument();
+
+    runCount = 2;
+    await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("silver-run-2")).toBeInTheDocument();
   });
 });
