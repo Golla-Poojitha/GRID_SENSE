@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AgenticChat } from "./AgenticChat";
 import { AgenticSkillsPanel, type SkillId } from "./AgenticSkillsPanel";
@@ -11,7 +11,15 @@ import "./knowledge.css";
 
 type ActiveTab = "chat" | "qa" | "documents";
 
-export default function KnowledgeAssistant() {
+const DEFAULT_ACTIVE_SKILLS = [
+  "knowledge_qa",
+  "forecast_assessment",
+  "anomaly_assessment",
+  "knowledge_documents",
+  "model_report",
+];
+
+export default function KnowledgeAssistant({ canManageDocuments = true }: { canManageDocuments?: boolean } = {}) {
   const [activeTab, setActiveTab] = useState<ActiveTab>("chat");
   const queryClient = useQueryClient();
   const skillsQuery = useQuery({ queryKey: ["knowledge", "skills"], queryFn: fetchSkills, retry: false });
@@ -19,6 +27,7 @@ export default function KnowledgeAssistant() {
   const canAskQuestions = skills.some((skill) => skill.id === "knowledge_qa");
   const canReadDocuments = skills.some((skill) => skill.id === "knowledge_documents");
   const [activeSkills, setActiveSkills] = useState<string[]>([]);
+  const initializedSkillKey = useRef("");
   const availableSkillKey = skills.map((skill) => skill.id).sort().join("|");
 
   useEffect(() => {
@@ -26,7 +35,24 @@ export default function KnowledgeAssistant() {
   }, [activeTab, canReadDocuments]);
 
   useEffect(() => {
-    const permittedSkills = new Set(availableSkillKey ? availableSkillKey.split("|") : []);
+    if (!availableSkillKey) {
+      initializedSkillKey.current = "";
+      setActiveSkills([]);
+      return;
+    }
+    const permittedList = availableSkillKey.split("|");
+    const permittedSkills = new Set(permittedList);
+    if (initializedSkillKey.current !== availableSkillKey) {
+      initializedSkillKey.current = availableSkillKey;
+      const defaults = DEFAULT_ACTIVE_SKILLS.filter((id) => permittedSkills.has(id));
+      if (defaults.length > 0) {
+        setActiveSkills(defaults);
+      } else {
+        const fallback = permittedList.filter((id) => id !== "csv_ingestion").slice(0, 1);
+        setActiveSkills(fallback);
+      }
+      return;
+    }
     setActiveSkills((current) => current.filter((skill) => permittedSkills.has(skill)));
   }, [availableSkillKey]);
 
@@ -55,7 +81,7 @@ export default function KnowledgeAssistant() {
       </div>
     </header>
 
-    {activeTab === "documents" ? <DocumentsTab /> : activeTab === "qa" ? <GroundedQaTab /> : <>
+    {activeTab === "documents" ? <DocumentsTab canManageDocuments={canManageDocuments} /> : activeTab === "qa" ? <GroundedQaTab /> : <>
       {skillsQuery.isLoading && <KnowledgeLoadingSkeleton label="Loading role permissions and Agentic skills…" />}
       {skillsQuery.error && <p className="knowledge-refusal-reason" role="alert">Could not load Agentic skills. Check your session and try again.</p>}
       {skillsQuery.data && <AgenticSkillsPanel role={skillsQuery.data.role} skills={skills}

@@ -51,9 +51,23 @@ export function useDecision() {
   const queryClient = useQueryClient();
   return useMutation<Run, ApiError, { runId: string; body: DecisionInput }>({
     mutationFn: ({ runId, body }) => apiPost<Run>(`/api/v1/runs/${encodeURIComponent(runId)}/approve`, body),
-    onSuccess: (_run, variables) => {
+    onSuccess: (updatedRun, variables) => {
+      queryClient.setQueryData<RunDetail>(["agent-run", variables.runId], (current) =>
+        current ? { ...current, status: updatedRun.status } : current,
+      );
+      queryClient.setQueriesData<ComplaintList>({ queryKey: ["agent-complaints"] }, (current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          items: current.items.map((item) =>
+            item.run_id === variables.runId ? { ...item, run_status: updatedRun.status } : item,
+          ),
+        };
+      });
       void queryClient.invalidateQueries({ queryKey: ["agent-run", variables.runId] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-tickets"] });
     },
   });
 }
@@ -66,6 +80,7 @@ export function useDeleteRun() {
       queryClient.removeQueries({ queryKey: ["agent-run", runId] });
       void queryClient.invalidateQueries({ queryKey: ["agent-runs"] });
       void queryClient.invalidateQueries({ queryKey: ["agent-complaints"] });
+      void queryClient.invalidateQueries({ queryKey: ["agent-tickets"] });
     },
   });
 }

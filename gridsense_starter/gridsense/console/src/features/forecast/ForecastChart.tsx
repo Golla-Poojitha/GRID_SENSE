@@ -106,10 +106,16 @@ export default function ForecastChart({ feederId, points, actuals = [], ratedKw 
             />
             <Tooltip
               labelFormatter={(label) => `${formatIstDateTime(String(label))} IST`}
-              formatter={(value, name) => [
-                formatKw(typeof value === "number" ? value : null),
-                String(name),
-              ]}
+              formatter={(value, name, item) => {
+                if (item.dataKey === "bandBase") return [null, null];
+                if (item.dataKey === "bandRange") {
+                  const payload = item.payload as ChartDatum | undefined;
+                  if (payload?.bandBase != null && payload?.bandRange != null) {
+                    return [`${formatKw(payload.bandBase)} – ${formatKw(payload.bandBase + payload.bandRange)}`, String(name)];
+                  }
+                }
+                return [formatKw(typeof value === "number" ? value : null), String(name)];
+              }}
             />
             <Legend />
             {hasIntervals && (

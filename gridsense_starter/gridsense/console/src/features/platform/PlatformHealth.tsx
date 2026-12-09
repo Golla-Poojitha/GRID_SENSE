@@ -1,4 +1,7 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../../api/client";
+import { formatLabel, formatStatus } from "../../shared/format";
 import { formatIstDateTime } from "../forecast/format";
 import {
   usePipelineStatus,
@@ -45,10 +48,38 @@ function driftBadgeClass(status: string): string {
 }
 
 export default function PlatformHealth() {
+  const queryClient = useQueryClient();
   const readiness = usePlatformReadiness();
   const pipeline = usePipelineStatus();
   const models = usePlatformModels();
   const drift = usePlatformDrift();
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string | null>(null);
+
+  const isRefreshing = refreshing || readiness.isFetching || pipeline.isFetching || models.isFetching || drift.isFetching;
+  const latestDataTs = Math.max(
+    readiness.dataUpdatedAt,
+    pipeline.dataUpdatedAt,
+    models.dataUpdatedAt,
+    drift.dataUpdatedAt,
+  );
+  const lastUpdatedIso = lastRefreshedAt ?? (latestDataTs > 0 ? new Date(latestDataTs).toISOString() : null);
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    try {
+      await queryClient.invalidateQueries({ queryKey: ["platform"] });
+      await Promise.all([
+        readiness.refetch({ cancelRefetch: true }),
+        pipeline.refetch({ cancelRefetch: true }),
+        models.refetch({ cancelRefetch: true }),
+        drift.refetch({ cancelRefetch: true }),
+      ]);
+      setLastRefreshedAt(new Date().toISOString());
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   const degradedSections: string[] = [];
   if (readiness.isError) degradedSections.push("Platform readiness");
@@ -126,18 +157,17 @@ export default function PlatformHealth() {
       <section className="platform-section" aria-labelledby="pipeline-runs-heading">
         <div className="platform-section-header">
           <h2 id="pipeline-runs-heading">Pipeline runs &amp; data quality</h2>
-          <button
-            type="button"
-            className="quiet-button"
-            onClick={() => {
-              void readiness.refetch();
-              void pipeline.refetch();
-              void models.refetch();
-              void drift.refetch();
-            }}
-          >
-            Refresh
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            {lastUpdatedIso && <small role="status">Updated {formatIstDateTime(lastUpdatedIso)}</small>}
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={isRefreshing}
+              onClick={() => void handleRefresh()}
+            >
+              {isRefreshing ? "Refreshing…" : "Refresh"}
+            </button>
+          </div>
         </div>
         {pipeline.isPending ? (
           <p className="platform-state" role="status">Loading pipeline runs…</p>
@@ -164,7 +194,7 @@ export default function PlatformHealth() {
                     <td><code>{run.run_id}</code></td>
                     <td>
                       <span className={run.status === "succeeded" ? "platform-badge platform-badge-ok" : "platform-badge platform-badge-warn"}>
-                        {run.status}
+                        {formatStatus(run.status)}
                       </span>
                     </td>
                     <td>{formatIstDateTime(run.started)}</td>
@@ -202,7 +232,7 @@ export default function PlatformHealth() {
                 <tbody>
                   {models.data.models.map((item) => (
                     <tr key={item.name}>
-                      <td><strong>{item.name}</strong></td>
+                      <td><strong>{formatLabel(item.name)}</strong></td>
                       <td><code>{item.champion ?? "—"}</code></td>
                       <td><code>{item.challenger ?? "—"}</code></td>
                       <td>{item.metric !== null ? item.metric.toFixed(4) : "—"}</td>
@@ -238,10 +268,10 @@ export default function PlatformHealth() {
                 <tbody>
                   {drift.data.items.map((item) => (
                     <tr key={`${item.model}-${item.feature}`}>
-                      <td>{item.model}</td>
+                      <td>{formatLabel(item.model)}</td>
                       <td><code>{item.feature}</code></td>
                       <td>{item.psi.toFixed(4)}</td>
-                      <td><span className={driftBadgeClass(item.status)}>{item.status}</span></td>
+                      <td><span className={driftBadgeClass(item.status)}>{formatStatus(item.status)}</span></td>
                     </tr>
                   ))}
                 </tbody>

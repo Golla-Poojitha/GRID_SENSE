@@ -16,6 +16,15 @@ export type AnomalyList = {
   model_version: string;
 };
 
+export type FeedbackRecord = {
+  inspection_id: string;
+  outcome: FeedbackOutcome;
+  inspector: string;
+  inspected_on: string;
+  notes?: string | null;
+  created_at?: string | null;
+};
+
 export type AnomalyDetail = {
   meter_id: string;
   feeder_id: string;
@@ -30,6 +39,7 @@ export type AnomalyDetail = {
   rank: number;
   reasons: string[];
   model_version: string;
+  feedback_history?: FeedbackRecord[];
 };
 
 export type FeedbackOutcome = "confirmed" | "false_positive" | "no_issue" | "access_denied";

@@ -57,12 +57,12 @@ describe("Platform auth shell", () => {
     fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "new-operator-password" } });
     fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
-    expect(await screen.findByText("new.operator · operator")).toBeInTheDocument();
+    expect(await screen.findByText("new.operator · Operator")).toBeInTheDocument();
     expect(window.sessionStorage.getItem("gridsense.access_token")).toBe(accessToken);
     firstMount.unmount();
 
     renderApp();
-    expect(await screen.findByText("new.operator · operator")).toBeInTheDocument();
+    expect(await screen.findByText("new.operator · Operator")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await waitFor(() => expect(window.sessionStorage.getItem("gridsense.access_token")).toBeNull());
   });

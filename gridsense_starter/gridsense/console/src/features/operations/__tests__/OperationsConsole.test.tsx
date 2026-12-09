@@ -175,7 +175,7 @@ describe("Operations console", () => {
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm approve" }));
 
     expect((await screen.findAllByText("TKT-1")).length).toBeGreaterThan(0);
-    expect((await screen.findAllByText("approved")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/^approved$/i)).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Tickets" })).toBeInTheDocument();
   });
 
@@ -258,5 +258,48 @@ describe("Operations console", () => {
     await waitFor(() => expect(posted).toEqual({ complaint_id: "C-1", text: "No power at home", consumer_ref: "M000101",
       area_text: "Harbour Road", channel: "app" }));
     expect(await screen.findByText("90% confidence")).toBeInTheDocument();
+  });
+
+  it("immediately updates inbox status to approved and replaces Triage with Delete button", async () => {
+    const token = jwtFor("operator-7");
+    window.sessionStorage.setItem("gridsense.access_token", token);
+    setApiToken(token);
+    let currentStatus: "pending_approval" | "approved" = "pending_approval";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/approve") && init?.method === "POST") {
+        currentStatus = "approved";
+        return response({ ...pendingRun, status: "approved", ticket_id: "TKT-9" });
+      }
+      if (url.endsWith("/api/v1/runs/RUN-1") && init?.method === "DELETE") {
+        return response({ run_id: "RUN-1", deleted: true });
+      }
+      if (url.includes("/api/v1/complaints")) {
+        return response({
+          items: [{ ...complaint.items[0], run_id: "RUN-1", run_status: currentStatus }],
+          total: 1,
+        });
+      }
+      if (url.endsWith("/api/v1/runs/RUN-1")) return response({ ...detail, status: currentStatus });
+      if (url.includes("/api/v1/runs")) return response({ items: [{ ...pendingRun, status: currentStatus }] });
+      if (url.includes("/api/v1/tickets")) return response({ items: [] });
+      return response({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderConsole();
+    expect(await screen.findByRole("button", { name: "Triage" })).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: /RUN-1/ }));
+    await screen.findByText("90% confidence");
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm approve" }));
+
+    const deleteButton = await screen.findByRole("button", { name: "Delete" });
+    expect(deleteButton).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Triage" })).not.toBeInTheDocument();
+
+    await userEvent.click(deleteButton);
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u, init]) => String(u).endsWith("/api/v1/runs/RUN-1") && init?.method === "DELETE")).toBe(true));
   });
 });
