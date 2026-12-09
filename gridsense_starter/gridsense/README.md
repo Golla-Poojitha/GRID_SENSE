@@ -29,6 +29,69 @@ tests/integration/  end-to-end scenarios the whole system must pass
 docs/               brief, templates for decisions, model cards, runbooks
 ```
 
+## Architecture
+
+The diagram shows the local Docker Compose topology. Azurite provides the local Azure Blob-compatible Bronze store; the service APIs and their data remain on the local Compose network.
+
+```mermaid
+flowchart LR
+    operator[Admin or Operator] --> console[React + TypeScript Console<br/>127.0.0.1:5173]
+    console -->|JWT /api/v1| gateway[Nginx Gateway<br/>127.0.0.1:8080<br/>RBAC + request IDs]
+
+    subgraph APIs[GridSense API containers]
+        platform[Platform FastAPI<br/>:8001]
+        forecast[Forecast FastAPI<br/>:8002]
+        knowledge[Knowledge / RAG FastAPI<br/>:8003]
+        agent[Operations Agent FastAPI<br/>:8004]
+        anomaly[Anomaly FastAPI<br/>:8005]
+    end
+
+    gateway --> platform
+    gateway --> forecast
+    gateway --> knowledge
+    gateway --> agent
+    gateway --> anomaly
+    agent -->|forecast, anomaly, knowledge APIs| forecast
+    agent --> anomaly
+    agent --> knowledge
+    knowledge -->|authenticated internal API calls| gateway
+
+    subgraph Data[Local Medallion data pipeline]
+        raw[(Read-only raw CSV data)] --> bronze[Bronze container]
+        bronze -->|immutable source files| blob[(Azurite Blob<br/>Bronze layer)]
+        bronze -->|file manifest + hashes| postgres[(PostgreSQL 16<br/>Bronze manifest, app tables, Gold outputs)]
+        blob --> silver[Silver container / candidate worker]
+        silver --> clean[(Persistent clean-data volume<br/>Silver tables)]
+        silver -->|candidate model + metrics| mlflow[MLflow tracking / registry]
+        clean --> gold[Gold container]
+        gold -->|versioned anomaly model outputs| postgres
+        silver -->|pipeline runs / quality metadata| postgres
+        mlflow --> postgres
+        clean -->|clean tables| forecast_batch[Forecast batch job]
+        forecast_batch -->|persisted forecasts.parquet| clean
+    end
+
+    platform -->|admin raw-data uploads| blob
+    platform -->|users, roles, pipeline and model metadata| postgres
+    forecast -->|clean data + persisted forecasts| clean
+    anomaly --> clean
+
+    subgraph Ops[Local orchestration and observability]
+        prefect[Prefect server + worker<br/>manual jobs; schedule inactive]
+        prometheus[Prometheus]
+        grafana[Grafana dashboards / alerts]
+    end
+    prefect -. orchestrates on-demand jobs .-> bronze
+    prefect -. orchestrates on-demand jobs .-> silver
+    prefect -. orchestrates on-demand jobs .-> gold
+    platform -. /metrics .-> prometheus
+    forecast -. /metrics .-> prometheus
+    anomaly -. /metrics .-> prometheus
+    knowledge -. /metrics .-> prometheus
+    agent -. /metrics .-> prometheus
+    prometheus --> grafana
+```
+
 ## Rules that apply to everyone
 - FastAPI for every service, React with TypeScript for the console, PostgreSQL as the shared store, Docker and Compose, GitHub with pull requests.
 - Work on branches. Reach `main` only through reviewed pull requests with passing checks.
