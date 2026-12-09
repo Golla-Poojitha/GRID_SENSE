@@ -1,4 +1,5 @@
 import { Area, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { formatLabel } from "../../shared/format";
 import { useAnomalyDetail } from "./api";
 import { formatDate, formatFeature, formatKwh, formatScore, formatTime } from "./format";
 import FeedbackButtons from "./FeedbackButtons";
@@ -30,7 +31,7 @@ export default function MeterDetail({ meterId }: { meterId: string | null }) {
       <span className="detail-score">{formatScore(detail.score)} <small>score</small></span>
     </div>
     <div className="detail-meta">
-      <span>{detail.feeder_id}</span><span>{detail.category}</span><span>Rank #{detail.rank}</span>
+      <span>{detail.feeder_id}</span><span>{formatLabel(detail.category)}</span><span>Rank #{detail.rank}</span>
       <span>{detail.model_version}</span>
     </div>
     <div className="detail-asof"><span>Data as of {formatTime(dataAsOf)}</span></div>
@@ -45,7 +46,16 @@ export default function MeterDetail({ meterId }: { meterId: string | null }) {
             <XAxis dataKey="day" tickFormatter={formatDate} tick={{ fill: "#8E98B3", fontSize: 11 }} minTickGap={24} />
             <YAxis label={{ value: "kWh per day", angle: -90, position: "insideLeft", fill: "#8E98B3", fontSize: 11 }} tick={{ fill: "#8E98B3", fontSize: 11 }} />
             <Tooltip labelFormatter={(label) => formatDate(String(label))}
-              formatter={(value, name) => [formatKwh(typeof value === "number" ? value : null), String(name)]} />
+              formatter={(value, name, item) => {
+                if (item.dataKey === "bandBase") return [null, null];
+                if (item.dataKey === "bandRange") {
+                  const payload = item.payload as { bandBase?: number | null; bandRange?: number | null } | undefined;
+                  if (payload?.bandBase != null && payload?.bandRange != null) {
+                    return [`${formatKwh(payload.bandBase)} – ${formatKwh(payload.bandBase + payload.bandRange)}`, String(name)];
+                  }
+                }
+                return [formatKwh(typeof value === "number" ? value : null), String(name)];
+              }} />
             <Legend />
             <Area dataKey="bandBase" stackId="peer-band" stroke="none" fill="#00E5FF" fillOpacity={0} name="Peer range base" legendType="none" connectNulls={false} />
             <Area dataKey="bandRange" stackId="peer-band" stroke="none" fill="#00E5FF" fillOpacity={0.16} name="Peer 25th–75th percentile" connectNulls={false} />
@@ -64,6 +74,6 @@ export default function MeterDetail({ meterId }: { meterId: string | null }) {
           <td>{name === "mean_kwh" && typeof value === "number" ? formatKwh(value) : formatFeature(value)}</td></tr>)}
       </tbody></table></div>
     </section>
-    <FeedbackButtons key={detail.meter_id} meterId={detail.meter_id} />
+    <FeedbackButtons key={detail.meter_id} meterId={detail.meter_id} feedbackHistory={detail.feedback_history ?? []} />
   </aside>;
 }

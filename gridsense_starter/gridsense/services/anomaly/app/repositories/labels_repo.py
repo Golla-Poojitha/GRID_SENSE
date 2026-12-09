@@ -55,3 +55,43 @@ class LabelsRepository:
             audit = pd.concat([audit, pd.DataFrame([{"actor":actor,"action":"inspection_feedback","object":meter_id,"ts":now,"request_id":request_id,"detail":detail}])], ignore_index=True)
             audit.to_parquet(audit_path, index=False)
         return inspection_id, "created"
+
+    def list_feedback(self, meter_id: str) -> list[dict]:
+        path = config.CLEAN_DIR / "feedback_labels.parquet"
+        if not path.exists():
+            return []
+        rows = pd.read_parquet(path)
+        if rows.empty:
+            return []
+        matched = rows[rows["meter_id"] == meter_id].copy()
+        if matched.empty:
+            return []
+        notes_by_id: dict[str, str | None] = {}
+        audit_path = config.CLEAN_DIR / "audit_log.parquet"
+        if audit_path.exists():
+            audit = pd.read_parquet(audit_path)
+            if not audit.empty and "detail" in audit.columns:
+                audit_rows = audit[(audit["action"] == "inspection_feedback") & (audit["object"] == meter_id)]
+                for raw_detail in audit_rows["detail"].dropna():
+                    try:
+                        parsed = json.loads(str(raw_detail))
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(parsed, dict) and parsed.get("inspection_id"):
+                        notes_by_id[str(parsed["inspection_id"])] = parsed.get("notes")
+        if "created_at" in matched.columns:
+            matched = matched.sort_values("created_at", ascending=False)
+        records = []
+        for _, row in matched.iterrows():
+            inspection_id = str(row["inspection_id"])
+            inspected_on = row.get("inspected_on")
+            created_at = row.get("created_at")
+            records.append({
+                "inspection_id": inspection_id,
+                "outcome": str(row["outcome"]),
+                "inspector": str(row["inspector"]),
+                "inspected_on": inspected_on.isoformat() if hasattr(inspected_on, "isoformat") else str(inspected_on),
+                "notes": notes_by_id.get(inspection_id),
+                "created_at": created_at.isoformat() if hasattr(created_at, "isoformat") else (None if pd.isna(created_at) else str(created_at)),
+            })
+        return records

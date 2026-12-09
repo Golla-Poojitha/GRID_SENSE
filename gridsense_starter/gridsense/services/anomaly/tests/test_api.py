@@ -38,6 +38,13 @@ def test_feedback_is_idempotent(client, auth_headers):
     b=client.post("/api/v1/anomalies/M000001/feedback",json=body,headers={**auth_headers,"Idempotency-Key":"same"})
     assert a.status_code==b.status_code==201 and b.json()["status"]=="already_recorded"
     assert len(pd.read_parquet(config.CLEAN_DIR/"feedback_labels.parquet"))==1
+    detail = client.get("/api/v1/anomalies/M000001", headers=auth_headers)
+    assert detail.status_code == 200
+    history = detail.json()["feedback_history"]
+    assert len(history) == 1
+    assert history[0]["outcome"] == "confirmed"
+    assert history[0]["inspector"] == "A Person"
+    assert history[0]["notes"] == "Check seal"
     assert_error(client.post("/api/v1/anomalies/M999999/feedback",json=body,headers=auth_headers),404)
     assert client.post("/api/v1/anomalies/M000001/feedback",json={**body,"outcome":"bad"},headers=auth_headers).status_code==422
     assert_error(client.post("/api/v1/anomalies/M000001/feedback",json=body),401)

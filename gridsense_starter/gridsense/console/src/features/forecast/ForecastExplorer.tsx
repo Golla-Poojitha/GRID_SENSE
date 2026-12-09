@@ -42,6 +42,7 @@ export default function ForecastExplorer() {
     forecastQuery.data?.model_version ?? summaryQuery.data?.model_version ?? "—";
   const activeAsOf = forecastQuery.data?.as_of ?? summaryQuery.data?.as_of ?? null;
   const isStale = Boolean(forecastQuery.data?.is_stale ?? summaryQuery.data?.is_stale);
+  const authBlocked = Boolean(summaryQuery.isError && [401, 403].includes(summaryQuery.error.status));
 
   return (
     <main className="forecast-page">
@@ -60,7 +61,7 @@ export default function ForecastExplorer() {
           )}
           <span className="forecast-provenance-chip">
             <span className="chip-label">Data as of</span>
-            {formatIstDateTime(activeAsOf)} IST
+            {activeAsOf ? `${formatIstDateTime(activeAsOf)} IST` : "—"}
           </span>
           <span className="forecast-provenance-chip">
             <span className="chip-label">Model</span>
@@ -147,44 +148,46 @@ export default function ForecastExplorer() {
         </article>
       </section>
 
-      <div className="forecast-layout">
-        <div className="forecast-main-col">
-          {forecastQuery.isPending && <LoadingState label={`Loading ${selectedFeeder} forecast…`} />}
-          {forecastQuery.isError && (
-            <ApiState error={forecastQuery.error} onRetry={() => void forecastQuery.refetch()} />
-          )}
-          {forecastQuery.isSuccess && forecastQuery.data.points.length === 0 && (
-            <EmptyState>No hourly forecast points available for this feeder.</EmptyState>
-          )}
-          {forecastQuery.isSuccess && forecastQuery.data.points.length > 0 && (
-            <ForecastChart
-              feederId={forecastQuery.data.feeder_id}
-              points={forecastQuery.data.points}
-              actuals={forecastQuery.data.actuals}
-              ratedKw={selectedSummary?.rated_kw}
-            />
-          )}
+      {!authBlocked && (
+        <div className="forecast-layout">
+          <div className="forecast-main-col">
+            {forecastQuery.isPending && <LoadingState label={`Loading ${selectedFeeder} forecast…`} />}
+            {forecastQuery.isError && (
+              <ApiState error={forecastQuery.error} onRetry={() => void forecastQuery.refetch()} />
+            )}
+            {forecastQuery.isSuccess && forecastQuery.data.points.length === 0 && (
+              <EmptyState>No hourly forecast points available for this feeder.</EmptyState>
+            )}
+            {forecastQuery.isSuccess && forecastQuery.data.points.length > 0 && (
+              <ForecastChart
+                feederId={forecastQuery.data.feeder_id}
+                points={forecastQuery.data.points}
+                actuals={forecastQuery.data.actuals}
+                ratedKw={selectedSummary?.rated_kw}
+              />
+            )}
 
-          <AccuracyPanel
-            accuracy={accuracyQuery.data}
-            isPending={accuracyQuery.isPending}
-            isError={accuracyQuery.isError}
-            error={accuracyQuery.error}
-            onRetry={() => void accuracyQuery.refetch()}
-          />
-        </div>
-
-        <div className="forecast-side-col">
-          {summaryQuery.isPending && <LoadingState label="Loading 12-feeder summary…" />}
-          {summaryQuery.isSuccess && (
-            <FeederSummaryTable
-              items={summaryQuery.data.items}
-              selectedFeeder={selectedFeeder}
-              onSelect={(fid) => updateParam("feeder", fid)}
+            <AccuracyPanel
+              accuracy={accuracyQuery.data}
+              isPending={accuracyQuery.isPending}
+              isError={accuracyQuery.isError}
+              error={accuracyQuery.error}
+              onRetry={() => void accuracyQuery.refetch()}
             />
-          )}
+          </div>
+
+          <div className="forecast-side-col">
+            {summaryQuery.isPending && <LoadingState label="Loading 12-feeder summary…" />}
+            {summaryQuery.isSuccess && (
+              <FeederSummaryTable
+                items={summaryQuery.data.items}
+                selectedFeeder={selectedFeeder}
+                onSelect={(fid) => updateParam("feeder", fid)}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </main>
   );
 }

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ApiError } from "../../api/client";
 import { formatIstDateTime } from "../../shared/format";
@@ -16,6 +16,7 @@ function sourceLabel(source: string): string {
 
 export function AgenticChat({ canAsk, activeSkills }: { canAsk: boolean; activeSkills: string[] }) {
   const client = useQueryClient();
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -52,6 +53,21 @@ export function AgenticChat({ canAsk, activeSkills }: { canAsk: boolean; activeS
   }
 
   const messages = history.data?.messages ?? [];
+
+  useEffect(() => {
+    if (typeof messagesEndRef.current?.scrollIntoView === "function") {
+      messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, busy]);
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      if (!busy && !history.isLoading && draft.trim().length >= 2) {
+        void submit(event as unknown as FormEvent);
+      }
+    }
+  }
   return <section className="knowledge-card agentic-chat" aria-label="Agentic chat">
     <header className="knowledge-card-header">
       <div><h2>GridSense chat</h2><p>General questions use Groq when configured. GridSense answers and skill actions use authenticated APIs and stored knowledge.</p></div>
@@ -73,11 +89,13 @@ export function AgenticChat({ canAsk, activeSkills }: { canAsk: boolean; activeS
         <RichText text={message.content} />
       </article>)}
       {busy && <div className="agentic-chat-message assistant" role="status"><strong>GridSense assistant</strong><p>Thinking…</p></div>}
+      <div ref={messagesEndRef} />
     </div>
     {canAsk ? <form className="agentic-chat-composer" onSubmit={(event) => void submit(event)}>
       <label className="knowledge-sr-only" htmlFor="agentic-chat-input">Message GridSense assistant</label>
       <textarea id="agentic-chat-input" value={draft} maxLength={2000} rows={2}
-        placeholder="Ask a general question or ask about GridSense…" disabled={busy || history.isLoading} onChange={(event) => setDraft(event.target.value)} />
+        placeholder="Ask a general question or ask about GridSense… (Enter to send, Shift+Enter for new line)" disabled={busy || history.isLoading}
+        onKeyDown={handleComposerKeyDown} onChange={(event) => setDraft(event.target.value)} />
       <button type="submit" className="knowledge-btn-primary" disabled={busy || history.isLoading || draft.trim().length < 2}>{busy ? "Sending…" : "Send"}</button>
     </form> : <p className="knowledge-muted">Activate a permitted skill above to ask questions with its live GridSense context.</p>}
     {error && <p className="knowledge-refusal-reason" role="alert">{error}</p>}

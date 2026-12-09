@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { formatLabel, formatStatus } from "../../shared/format";
 import { useDecision, useDeleteRun, useRun } from "./api";
 import { EmptyState, ErrorState, LoadingState } from "./StateViews";
 import type { PriorityComponent, RunDetail, Step } from "./types";
@@ -38,7 +39,7 @@ function canDeleteTriage(): boolean {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  return <span className={`ops-status ops-status-${status}`}>{status.replace(/_/g, " ")}</span>;
+  return <span className={`ops-status ops-status-${status}`}>{formatStatus(status)}</span>;
 }
 
 function StepRow({ step }: { step: Step }) {
@@ -94,6 +95,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function CitationsList({ citations }: { citations: unknown }) {
+  if (!Array.isArray(citations) || citations.length === 0) return null;
+  return <ul className="ops-chip-list">
+    {citations.map((item, index) => {
+      if (typeof item === "string") return <li key={`${item}-${index}`}>{item}</li>;
+      if (isRecord(item)) {
+        const doc = typeof item.document === "string" ? item.document : typeof item.doc_id === "string" ? item.doc_id : "Source";
+        const version = typeof item.version === "string" ? ` v${item.version}` : "";
+        const section = typeof item.section === "string" && item.section ? ` · ${item.section}` : "";
+        const page = typeof item.page === "number" || typeof item.page === "string" ? ` · p.${item.page}` : "";
+        return <li key={`${doc}-${index}`}><strong>{doc}{version}</strong>{section}{page}</li>;
+      }
+      return <li key={index}>{String(item)}</li>;
+    })}
+  </ul>;
+}
+
 function PlanCard({ detail }: { detail: RunDetail }) {
   const plan = detail.plan;
   if (!plan) return <section className="ops-detail-card"><h3>Draft plan</h3><EmptyState>No plan is available for this run.</EmptyState></section>;
@@ -113,7 +131,7 @@ function PlanCard({ detail }: { detail: RunDetail }) {
     {plan.degraded_tools.length > 0 && <div className="ops-warning ops-plan-block"><strong>Degraded tools</strong>
       <ul>{plan.degraded_tools.map((item) => <li key={item.tool}><strong>{item.tool}:</strong> {item.note}</li>)}</ul></div>}
     <div className="ops-plan-block"><h4>Procedure</h4>
-      {answer ? <><p>{answer}</p>{citations !== undefined && <pre className="ops-citations">{json(citations)}</pre>}</>
+      {answer ? <><p>{answer}</p><CitationsList citations={citations} /></>
         : verifiedProcedure && typeof plan.knowledge === "string" ? <p>{plan.knowledge}</p> : <p>Procedure unverified.</p>}
     </div>
   </section>;
@@ -146,7 +164,7 @@ function RunDetails({ detail, onDeleted, onDecisionSuccess }: { detail: RunDetai
       {detail.status === "escalated" && detail.escalation_reason && <p className="ops-escalation" role="alert">{detail.escalation_reason}</p>}
       {detail.feeder && <div className="ops-feeder-card"><div><span className="ops-eyebrow">Resolved feeder</span>
         <strong>{detail.feeder.feeder_id ?? "Unresolved"}</strong></div><span>{(detail.feeder.confidence * 100).toFixed(0)}% confidence</span>
-        <span>Method: {detail.feeder.method}</span><p>{detail.feeder.reason}</p>
+        <span>Method: {formatLabel(detail.feeder.method)}</span><p>{detail.feeder.reason}</p>
         {detail.feeder.confidence < 1 && <strong className="ops-confirm-feeder">Please confirm this feeder.</strong>}
       </div>}
     </section>
@@ -206,6 +224,6 @@ export default function RunViewer({ runId, onDeleted = () => undefined, onDecisi
   if (query.isPending) return <aside className="ops-viewer"><LoadingState label="Loading run details…" /></aside>;
   if (query.isError) return <aside className="ops-viewer"><ErrorState error={query.error} onRetry={() => void query.refetch()} /></aside>;
   return <aside className="ops-viewer" aria-label={`Run details ${query.data.run_id}`}>
-    <RunDetails detail={query.data} onDeleted={onDeleted} onDecisionSuccess={onDecisionSuccess} />
+    <RunDetails key={query.data.run_id} detail={query.data} onDeleted={onDeleted} onDecisionSuccess={onDecisionSuccess} />
   </aside>;
 }

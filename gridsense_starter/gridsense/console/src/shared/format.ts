@@ -32,3 +32,16 @@ export function formatIstDate(iso: string | null | undefined): string {
   if (Number.isNaN(dt.getTime())) return iso;
   return IST_DATE.format(dt);
 }
+
+export function formatLabel(value: string | null | undefined, fallback = "—"): string {
+  if (!value) return fallback;
+  return value
+    .replace(/[:_-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+export function formatStatus(value: string | null | undefined, fallback = "—"): string {
+  if (!value) return fallback;
+  const spaced = value.replace(/[_-]+/g, " ").trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : fallback;
+}

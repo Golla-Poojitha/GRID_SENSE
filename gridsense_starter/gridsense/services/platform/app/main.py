@@ -31,6 +31,7 @@ from app.schemas import (
     PipelineStatusResponse,
     RegistrationRequest,
     RoleCreateRequest,
+    RoleDeleteResponse,
     RoleListResponse,
     RoleResponse,
     TokenResponse,
@@ -38,7 +39,7 @@ from app.schemas import (
     UserListResponse,
     UserResponse,
 )
-from app.identity import bootstrap_identity, create_role, create_user, list_roles, list_users
+from app.identity import bootstrap_identity, create_role, create_user, delete_role, list_roles, list_users
 from app.security import (
     ALLOWED_PERMISSIONS,
     TOKEN_TTL_SECONDS,
@@ -313,6 +314,11 @@ def get_roles(_admin: dict[str, object] = Depends(require_permission("roles:mana
 @app.post("/api/v1/platform/roles", response_model=RoleResponse, status_code=201)
 def post_role(body: RoleCreateRequest, _admin: dict[str, object] = Depends(require_permission("roles:manage"))):
     return create_role(body.name, body.base_role, body.permissions)
+
+
+@app.delete("/api/v1/platform/roles/{role_name}", response_model=RoleDeleteResponse)
+def remove_role(role_name: str, _admin: dict[str, object] = Depends(require_permission("roles:manage"))):
+    return delete_role(role_name)
 
 
 @app.get("/api/v1/platform/users", response_model=UserListResponse)

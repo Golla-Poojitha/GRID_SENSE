@@ -119,6 +119,30 @@ describe("AnomalyInbox", () => {
     expect(await screen.findByText("Saved (FB-123)")).toBeInTheDocument();
     expect(postCount).toBe(1);
   });
+
+  it("renders persisted inspection feedback returned by meter detail", async () => {
+    const detailWithFeedback: AnomalyDetail = {
+      ...detail,
+      feedback_history: [
+        {
+          inspection_id: "FB-999",
+          outcome: "confirmed",
+          inspector: "Meera",
+          inspected_on: "2024-09-30",
+          notes: "Broken terminal seal verified on site",
+          created_at: "2024-09-30T10:00:00Z",
+        },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(mockResponse({ items: [firstMeter], model_version: "anomaly-v1" } satisfies AnomalyList))
+      .mockResolvedValueOnce(mockResponse(detailWithFeedback)));
+    renderInbox();
+
+    expect(await screen.findByText("Recorded feedback")).toBeInTheDocument();
+    expect(screen.getByText(/Meera/)).toBeInTheDocument();
+    expect(screen.getByText("Broken terminal seal verified on site")).toBeInTheDocument();
+  });
 });
 
 describe("formatTime", () => {

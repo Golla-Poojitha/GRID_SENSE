@@ -175,7 +175,7 @@ describe("Operations console", () => {
     await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirm approve" }));
 
     expect((await screen.findAllByText("TKT-1")).length).toBeGreaterThan(0);
-    expect((await screen.findAllByText("approved")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/^approved$/i)).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "Tickets" })).toBeInTheDocument();
   });
 

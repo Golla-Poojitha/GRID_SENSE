@@ -42,14 +42,22 @@ export default function FeederSummaryTable({ items, selectedFeeder, onSelect }: 
               const selected = item.feeder_id === selectedFeeder;
               const highLoad = (item.peak_utilization_pct ?? 0) >= 85;
               return (
-                <tr key={item.feeder_id} className={selected ? "forecast-selected-row" : undefined}>
+                <tr
+                  key={item.feeder_id}
+                  className={selected ? "forecast-selected-row" : undefined}
+                  onClick={() => onSelect(item.feeder_id)}
+                  style={{ cursor: "pointer" }}
+                >
                   <td>
                     <button
                       type="button"
                       className="forecast-feeder-btn"
                       aria-label={`Select feeder ${item.feeder_id}`}
                       aria-pressed={selected}
-                      onClick={() => onSelect(item.feeder_id)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onSelect(item.feeder_id);
+                      }}
                     >
                       {item.feeder_id}
                     </button>
